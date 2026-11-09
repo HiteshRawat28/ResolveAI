@@ -25,7 +25,7 @@ Last updated: 2026-11-10
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor identities; this is not production authentication.
 - Live updates: authenticated SSE-over-fetch keeps credentials in headers and streams validated incident-detail projections.
 - Redis: absent because no implemented workflow uses it.
-- Git metadata: not present in this workspace.
+- Git: initialized on branch `main`; completed prompt work is committed before handoff.
 
 ## Current Commands
 
