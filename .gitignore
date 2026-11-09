@@ -1,0 +1,16 @@
+.env
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+htmlcov/
+.venv/
+
+apps/web/dist/
+apps/web/node_modules/
+apps/web/playwright-report/
+apps/web/test-results/
+*.tsbuildinfo

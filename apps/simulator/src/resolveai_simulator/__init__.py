@@ -1,0 +1,1 @@
+"""ResolveAI business-system simulator."""

@@ -1,0 +1,330 @@
+# ResolveAI Architecture Decisions
+
+This is the lightweight decision log. Accepted decisions are binding until superseded by a later entry. Proposed questions are not implementation commitments.
+
+## ADR-001: Keep the Control Plane as a Modular Monolith
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+ResolveAI needs strong domain boundaries, reliable transactions, reproducible failure scenarios, and an understandable local development experience. The initial scale does not justify distributed deployment complexity.
+
+### Decision
+
+Build the resolution control plane as one Python 3.12/FastAPI deployable with explicit internal modules. Run the business-system simulator as a second FastAPI deployable because its network boundary is required to reproduce external timeouts, duplicate delivery, and ambiguous outcomes. Internal modules communicate through typed application interfaces and domain events rather than reaching into each other's persistence internals.
+
+### Consequences
+
+- Control-plane workflows can use local transactions where appropriate.
+- Testing and failure injection remain deterministic.
+- Control-plane boundaries must be enforced by code organization and reviews rather than internal network separation.
+- The control plane and simulator need explicit HTTP contracts and failure behavior.
+- Another module may be extracted only after a documented operational or scaling need.
+
+## ADR-002: Deterministic Application Code Owns Control and Safety
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Model output can be malformed, inconsistent, manipulated by untrusted evidence, or factually wrong. Business mutations and financial approvals require reproducible enforcement.
+
+### Decision
+
+Use models only for bounded investigation, synthesis, and typed plan proposals. Versioned schemas validate model output. Deterministic code owns lifecycle transitions, tenant scoping, authorization, policy decisions, approval validation, idempotency, mutation dispatch, and verification criteria.
+
+### Consequences
+
+- Prompts cannot grant authority.
+- Invalid or incomplete structured output fails closed or returns for bounded repair.
+- Model-provider changes do not change core authorization behavior.
+- More explicit schemas and application services are required.
+
+## ADR-003: Persist Structured Operational Records, Not Hidden Reasoning
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Operators need an audit trail, but hidden chain-of-thought is neither an appropriate control record nor a reliable explanation.
+
+### Decision
+
+Persist evidence references, concise structured findings, policy rule matches, plan versions, approvals, tool calls, action outcomes, verification results, and audit events. Do not request or store hidden chain-of-thought. Diagnostic prompt/response retention, if later added, must be opt-in, redacted, access-controlled, and separate from the authoritative record.
+
+### Consequences
+
+- Decisions are reviewable through their inputs and rule outcomes.
+- Storage and privacy exposure are reduced.
+- Schemas must capture enough evidence and rationale for reconstruction without free-form internal reasoning.
+
+## ADR-004: Every Mutation Is Idempotent and Reconciles Ambiguity
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Webhooks, jobs, network calls, and operator requests may be delivered more than once. A timeout can occur after a mutation commits.
+
+### Decision
+
+Require an idempotency key for every external or simulated-domain mutation. Persist its tenant, operation, canonical request fingerprint, state, and result. Reject conflicting key reuse. On an ambiguous outcome, query authoritative state before any retry. Use transactional inbox/outbox records for event boundaries that require atomicity.
+
+### Consequences
+
+- Duplicate delivery can converge safely.
+- Domain modules need reconciliation reads and durable operation records.
+- Idempotency keys and event identities must be tenant-scoped.
+- Retention and cleanup policy must be chosen before production use.
+
+## ADR-005: Approval Is Bound to an Immutable Plan Version
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+An approval is unsafe if the action, amount, evidence, or preconditions can change after review.
+
+### Decision
+
+Plans are immutable and versioned. Approval records reference the exact plan version and canonical hash. Execution re-evaluates policy and confirms approval validity. Any plan change creates a new version and invalidates prior approval for execution.
+
+### Consequences
+
+- Reviewers authorize a stable action set.
+- Execution can prove which approved content it used.
+- Revised plans require another approval when policy demands it.
+
+## ADR-006: Verification Is Independent and State-Based
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+An executor or model may report success even when a mutation failed, partially completed, or affected the wrong record.
+
+### Decision
+
+Verification performs fresh reads from authoritative domain interfaces and evaluates explicit business invariants. It does not use an executor's success message as proof. Only verification can advance an executed incident to `resolved`; ambiguity or invariant failure results in `needs_review` or `failed` according to deterministic rules.
+
+### Consequences
+
+- Tests and runtime verification share business invariant definitions where practical.
+- Read-after-write behavior and eventual consistency must be represented explicitly.
+- Resolution may remain pending even after an apparently successful tool call.
+
+## ADR-007: Tenant Context Is Trusted Infrastructure Data
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Tenant identifiers supplied by a request body, model, or tool argument can be forged. Isolation must apply to every storage and execution path.
+
+### Decision
+
+Derive tenant identity from authenticated request or persisted job context and pass it through a typed trusted context. Repositories, cache/event keys, idempotency records, agent tools, and audit events are scoped with that context. Application-level scoping is mandatory even if database row security is later adopted.
+
+### Consequences
+
+- Domain APIs cannot rely on arbitrary tenant IDs in payloads.
+- Background work needs a trustworthy tenant-context handoff.
+- Multi-tenant negative tests are required at each boundary.
+
+## ADR-008: Use PostgreSQL, SQLAlchemy, and Alembic for Persistence
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+The persistence layer must support durable idempotency records, optimistic concurrency, tenant-scoped unique constraints, atomic inbox/outbox writes, approval and audit history, and concurrent workers. Tests must expose the same transaction and constraint behavior relied upon by the runtime.
+
+PostgreSQL provides mature transactions, row locking, partial and composite indexes, JSON support, advisory locking when justified, and optional row-level security. SQLite offers a lighter local setup but differs materially in concurrent writes, locking, isolation, constraint behavior, and row-security capabilities.
+
+### Decision
+
+Use PostgreSQL 17 as the only canonical runtime and integration-test database. Use SQLAlchemy 2's async interfaces with `asyncpg` for application data access and Alembic for ordered schema migrations. Run integration tests against disposable PostgreSQL databases or schemas; do not substitute SQLite for database-sensitive tests. Unit tests may use pure fakes only when the behavior under test is independent of database semantics.
+
+### Consequences
+
+- Docker is required for the canonical local database workflow.
+- Production-specific concurrency and constraints are exercised during integration testing.
+- Migrations must support upgrade from a clean database and safe forward evolution; downgrade support is evaluated per migration rather than assumed.
+- Tenant constraints, idempotency, inbox, outbox, and audit writes can share transactions.
+- SQLite-specific compatibility work is out of scope.
+- PostgreSQL row-level security is resolved by ADR-009; application-level tenant scoping remains mandatory.
+
+## ADR-009: Enforce Tenant Isolation at Repository, RLS, and Constraint Layers
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Repository predicates alone are vulnerable to an omitted filter in a new query. Row-level security alone does not prevent an owner connection from bypassing policy and does not make cross-tenant relationships structurally invalid. ResolveAI needs deterministic isolation under both application mistakes and guessed identifiers.
+
+### Decision
+
+Require a trusted `TenantContext` for runtime sessions and tenant-owned repositories. Set transaction-local PostgreSQL tenant and actor settings in the session boundary. Enable and force row-level security for the restricted `resolveai_app` role on every tenant-owned table and on `tenants`. Use composite `(tenant_id, id)` references for tenant-owned relationships. Reserve the database-owner connection for Alembic, deterministic seed loading, and isolated test setup.
+
+### Consequences
+
+- Direct runtime SQL is still filtered if a repository predicate is accidentally omitted.
+- Repository calls remain explicit and testable; RLS is defense in depth rather than a substitute.
+- Cross-tenant parent/child writes fail at a database constraint even when both identifiers exist.
+- Authentication must populate `TenantContext` from trusted credentials before any business route is exposed.
+- Owner credentials must not be used by the running API process.
+
+## ADR-010: Isolate Simulator State and Authenticate Internal APIs with Tenant-Bound Credentials
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+The simulator represents authoritative external business systems. Reusing control-plane records would blur which system owns a fact. Its mutation APIs also need a trusted tenant boundary before fault injection or agent tools can call them.
+
+### Decision
+
+Store simulator business state in dedicated `simulated_*` tables and expose only typed internal FastAPI operations. Map configured bearer credentials to a fixed tenant and principal; never accept tenant identity in request data. Use the restricted application database role, forced RLS, explicit tenant predicates, and tenant-aware relationships. Require an idempotency key for every mutation, serialize same-key work with a transaction advisory lock, and atomically persist the result plus one immutable simulator audit event. Webhook destinations use `simulator://` and perform no network call until an explicit delivery-adapter task exists.
+
+### Consequences
+
+- Control-plane and simulator records can disagree intentionally in later failure scenarios without corrupting ownership boundaries.
+- Local bearer credentials are synthetic configuration, not a production identity-provider design.
+- Successful retries return the original response without another side effect or audit row.
+- Invalid transitions are rejected before state mutation; only completed mutations enter the immutable audit ledger.
+- Fault injection must be added through explicit scenario controls rather than bypassing domain services.
+
+## ADR-011: Version Scenario Definitions and Derive Fault Plans from Stable Inputs
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Failure scenarios must be reviewable, reproducible, bounded, and safe to expose through internal APIs. Process-global randomness would make failures difficult to replay, while executable scenario scripts or arbitrary database patches would bypass module ownership, tenant isolation, and audit guarantees.
+
+### Decision
+
+Declare scenarios as packaged, versioned YAML and validate every field with strict Pydantic models. Definitions include initial state, trigger, faults, expected outcome, action constraints, invariants, approval requirements, and execution limits. Derive each concrete fault decision from a SHA-256 hash of the scenario ID, version, signed 64-bit seed, operation, occurrence, and fault type. Persist the definition snapshot, concrete plan, fingerprint, and authoritative state on a tenant-owned `scenario_runs` record. Start and reset use the normal domain services, durable idempotency ledger, immutable audit log, explicit tenant predicates, and forced RLS.
+
+### Consequences
+
+- Equal scenario/version/seed inputs produce equal fault plans across processes and runs.
+- Catalog edits cannot retroactively change a persisted run's meaning.
+- YAML cannot execute code or request arbitrary storage/network access.
+- New trigger operations need an explicit typed scenario-service adapter.
+- Reset can remove only resources tagged to that run through their owning service.
+- The current catalog contains one scenario; additional scenarios remain separate implementation work.
+
+## ADR-012: Agent Tools Use Tenant-Bound HTTP Contracts and Role-Filtered Capabilities
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Agents need narrow business capabilities without receiving simulator database access, arbitrary networking, tenant selection, or mutation permission through prompt instructions. Reads can tolerate bounded retry, but retrying a mutation after a timeout can duplicate a committed effect.
+
+### Decision
+
+Implement tools in the control plane as strict Pydantic input/output contracts backed by a fixed registry. Construct invocation context from trusted tenant, actor, incident, agent-role, and optional agent-run/plan bindings. Resolve a tenant-bound simulator credential in deterministic code and call only fixed simulator HTTP paths. Expose reads to all current agent roles and mutations only to executor. Recheck permission during invocation. Retry transient reads up to a configured bound; make one mutation attempt and classify transport ambiguity as `outcome_unknown`. Require and fingerprint idempotency keys for mutations, persist structured `ToolExecution` outcomes, and return an identical completed result without another upstream request.
+
+### Consequences
+
+- Investigator roles cannot discover or invoke mutation tools.
+- Tool inputs cannot choose tenant, credentials, URL, HTTP method, or headers.
+- Cross-tenant identifiers are hidden by the tenant-bound simulator credential and audited in the caller's tenant.
+- Mutation ambiguity is visible and must be reconciled by later policy/orchestration work.
+- Adding a tool requires an explicit schema, permission, fixed adapter, output mapping, and contract tests.
+- Tenant credential rotation remains a deployment configuration concern until production identity integration is selected.
+
+## ADR-013: Evaluate Policy from Fresh Authoritative Snapshots
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+Agent proposals and tool results are untrusted, while several invariants span payments, orders, inventory, reservations, and audit history. Policy must reject unsafe prospective actions and independently detect state violations without coupling the control plane to simulator storage.
+
+### Decision
+
+Implement policy as deterministic typed application code. Before mutation, fetch a tenant-authenticated simulator snapshot and evaluate prospective preconditions. After each successful mutation, fetch a new snapshot and continuously reconcile persisted invariant findings. Final verification performs another independent fresh read. If authoritative state is unavailable, deny rather than infer success.
+
+Use stable violation codes with explanation, risk, phase, and resource identity. Track inventory reservations per order so cancelled-order invariants are observable. Configure `HIGH_VALUE_REFUND_THRESHOLD`, defaulting to `100.00`, and require approval only for amounts strictly above it. Approval must bind the current incident to an approved, unexpired request and the exact refund action, payment, and idempotency key.
+
+### Consequences
+
+- Agents cannot override denials, omit checks, or use their own claims as verification evidence.
+- The control plane stays behind the simulator HTTP boundary.
+- Prospective checks can open findings but only fresh continuous/final evaluation may resolve state findings.
+- Snapshot reads add latency to mutations and their availability is a fail-closed dependency.
+- The default threshold is local policy configuration, not an autonomous model decision.
+
+## ADR-014: Use Typed LangGraph with a Scripted Model Before Provider Integration
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+The first workflow must prove orchestration, parallel investigation, deterministic policy enforcement, idempotent execution, and independent verification without making correctness depend on a probabilistic provider. Parallel graph nodes must also avoid sharing SQLAlchemy `AsyncSession` instances.
+
+### Decision
+
+Use LangGraph `1.2.20` with a typed shared state composed of strict Pydantic records. Fan the supervisor out to payment, order, and inventory investigators and join all three branches before planning. Give every parallel node its own tenant-scoped database transaction. Use a `ScriptedResolutionModel` that returns the same schema-validated plan shape required from a future provider adapter; it receives structured evidence and emits actions, root causes, and verification criteria without private reasoning.
+
+Keep policy and permissions outside the scripted model. Stop the graph on policy denial, approval requirement, execution ambiguity, or failed verification. The verifier must make fresh read-tool calls and run final authoritative invariants before resolving an incident.
+
+### Consequences
+
+- Graph topology and state merging are deterministic and directly testable.
+- The first scenario uses the same tools, policy, idempotency, persistence, and verification boundaries intended for a future model.
+- Separate node transactions make actual parallel investigation safe, at the cost of not having one graph-wide database transaction.
+- A provider-neutral model adapter and persistent graph checkpointing remain future work.
+- LangGraph introduces transitive LangChain runtime packages; no LangSmith service or credentials are required.
+
+## ADR-015: Project Persisted Operations State and Stream It with Authenticated SSE
+
+- **Status:** Accepted
+- **Date:** 2026-11-09
+
+### Context
+
+The first console needs live incident progress without reading simulator storage, trusting agent claims, exposing hidden reasoning, or allowing client-selected tenant identity. Native `EventSource` cannot attach the local bearer header and putting credentials in a query string would leak them into URLs and logs.
+
+### Decision
+
+Expose narrow control-plane operations routes authenticated by synthetic, configuration-bound bearer principals for local development. Derive tenant and actor only from that principal. Persist scenario/incident correlation and require an idempotency key for launch. Build incident detail from control-plane records plus fresh tenant-authenticated simulator reads. Stream the same validated detail projection as server-sent events and consume it with streaming `fetch`, retaining authorization in the header.
+
+Run deterministic orchestration as a supervised in-process task for this phase and retain task references for graceful shutdown. Render only structured evidence, findings, actions, policy/invariant results, tool outcomes, and verifier observations. Use React Flow for topology and Playwright against the complete stack.
+
+### Consequences
+
+- Browser projections have the same tenant and authorization boundary as ordinary reads.
+- No token appears in the SSE URL, and no private model reasoning enters the API contract.
+- The UI reflects authoritative and persisted facts instead of maintaining a second workflow state store.
+- In-process tasks are not durable across API process loss; persistent graph checkpoints/workers remain Phase 2 work.
+- Synthetic bearer tokens are local-only and must be replaced before production deployment.
+- SSE is one-way by design; approvals and other interactive operations will use explicit idempotent HTTP commands.
+
+## Open Decisions
+
+These are intentionally unresolved and must be decided when their exact task is active:
+
+1. Model provider and provider-neutral adapter implementation beyond the scripted contract.
+2. Authentication approach beyond synthetic local development.
+3. Background job/worker mechanism and whether one is initially necessary.
+4. Tenant-specific thresholds plus approval revocation semantics beyond status/expiry.
+5. Audit and idempotency retention periods.

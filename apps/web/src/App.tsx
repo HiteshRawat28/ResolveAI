@@ -1,0 +1,508 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import {
+  getIncident,
+  launchScenario,
+  listIncidents,
+  streamIncident,
+} from "./api";
+import type { IncidentDetail, IncidentSummary } from "./types";
+import { WorkflowGraph } from "./WorkflowGraph";
+
+const terminalStatuses = new Set(["resolved", "failed", "needs_review"]);
+
+function relativeTime(value: string) {
+  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
+  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (Math.abs(seconds) < 60) return formatter.format(seconds, "second");
+  return formatter.format(Math.round(seconds / 60), "minute");
+}
+
+function shortId(value: unknown) {
+  return typeof value === "string" ? value.slice(0, 8) : "—";
+}
+
+function StateCard({
+  title,
+  state,
+}: {
+  title: string;
+  state: Record<string, unknown>;
+}) {
+  const payment = state.payment as Record<string, unknown> | null | undefined;
+  const orders =
+    (state.orders as Array<Record<string, unknown>> | undefined) ?? [];
+  const notification = state.notification as
+    Record<string, unknown> | null | undefined;
+  return (
+    <article className="state-card">
+      <div className="section-heading section-heading--compact">
+        <h3>{title}</h3>
+        <span>
+          {state.available === false ? "Unavailable" : "Authoritative"}
+        </span>
+      </div>
+      <dl className="state-grid">
+        <div>
+          <dt>Payment</dt>
+          <dd>{String(payment?.status ?? "not observed")}</dd>
+          <small>{shortId(payment?.id)}</small>
+        </div>
+        <div>
+          <dt>Active orders</dt>
+          <dd>{orders.length}</dd>
+          <small>{orders.length ? shortId(orders[0].id) : "none"}</small>
+        </div>
+        <div>
+          <dt>Notification</dt>
+          <dd>{String(notification?.status ?? "not sent")}</dd>
+          <small>{shortId(notification?.id)}</small>
+        </div>
+      </dl>
+    </article>
+  );
+}
+
+function IncidentList({
+  incidents,
+  selected,
+  onSelect,
+}: {
+  incidents: IncidentSummary[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+}) {
+  if (!incidents.length) {
+    return (
+      <div className="empty-state">
+        <span aria-hidden="true">◇</span>
+        <strong>No incidents in queue</strong>
+        <p>Launch the recovery scenario to create an incident.</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="incident-list">
+      {incidents.map((incident) => (
+        <li key={incident.id}>
+          <button
+            className={selected === incident.id ? "is-selected" : ""}
+            onClick={() => onSelect(incident.id)}
+            type="button"
+          >
+            <span className={`severity severity--${incident.severity}`} />
+            <span className="incident-list__body">
+              <strong>{incident.title}</strong>
+              <small>
+                {shortId(incident.id)} · {relativeTime(incident.updated_at)}
+              </small>
+            </span>
+            <span className={`pill pill--${incident.status}`}>
+              {incident.status.replaceAll("_", " ")}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DetailSkeleton() {
+  return (
+    <div className="detail-skeleton" aria-label="Loading incident detail">
+      <div />
+      <div />
+      <div />
+    </div>
+  );
+}
+
+function IncidentWorkspace({ detail }: { detail: IncidentDetail }) {
+  const planActions =
+    (detail.resolution_plan?.actions as
+      Array<Record<string, unknown>> | undefined) ?? [];
+  const verificationPassed = detail.verification_results.filter(
+    (result) => result.passed === true,
+  ).length;
+  const isTerminal = terminalStatuses.has(detail.incident.status);
+  return (
+    <div className="workspace" data-testid="incident-workspace">
+      <header className="incident-header">
+        <div>
+          <p className="eyebrow">Incident {shortId(detail.incident.id)}</p>
+          <h1>{detail.incident.title}</h1>
+          <p>
+            Scenario <strong>{String(detail.scenario.id ?? "manual")}</strong> ·
+            Seed {String(detail.scenario.seed ?? "—")}
+          </p>
+        </div>
+        <div className="incident-status">
+          <span
+            className={`status-orb status-orb--${detail.incident.status}`}
+          />
+          <div>
+            <small>Resolution state</small>
+            <strong>{detail.incident.status.replaceAll("_", " ")}</strong>
+          </div>
+        </div>
+      </header>
+
+      <section className="metrics" aria-label="Incident summary">
+        <article>
+          <span>Evidence</span>
+          <strong>{detail.evidence.length}</strong>
+          <small>authoritative observations</small>
+        </article>
+        <article>
+          <span>Tool calls</span>
+          <strong>{detail.tool_executions.length}</strong>
+          <small>typed and audited</small>
+        </article>
+        <article>
+          <span>Invariants</span>
+          <strong>
+            {detail.invariants.length ? detail.invariants.length : "Clear"}
+          </strong>
+          <small>
+            {detail.invariants.length ? "requires review" : "zero violations"}
+          </small>
+        </article>
+        <article>
+          <span>Verification</span>
+          <strong>
+            {verificationPassed}/{detail.verification_results.length}
+          </strong>
+          <small>checks passed</small>
+        </article>
+      </section>
+
+      <section className="panel workflow-panel" id="workflow">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Live orchestration</p>
+            <h2>Agent workflow</h2>
+          </div>
+          <span className="live-indicator">
+            <i /> {isTerminal ? "Complete" : "Streaming"}
+          </span>
+        </div>
+        <WorkflowGraph workflow={detail.workflow_nodes} />
+      </section>
+
+      <section className="two-column">
+        <div className="panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Auditable facts</p>
+              <h2>Evidence</h2>
+            </div>
+            <span>{detail.evidence.length} records</span>
+          </div>
+          {detail.evidence.length ? (
+            <ol className="evidence-list">
+              {detail.evidence.map((item, index) => (
+                <li key={String(item.id ?? index)}>
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  <div>
+                    <strong>
+                      {String(item.source ?? "structured evidence")}
+                    </strong>
+                    <p>{String(item.id ?? "authoritative observation")}</p>
+                    <small>{String(item.node ?? "system")}</small>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="panel-empty">
+              Investigation evidence will appear here.
+            </p>
+          )}
+        </div>
+        <div className="panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Controlled execution</p>
+              <h2>Resolution plan</h2>
+            </div>
+            <span>{String(detail.resolution_plan?.status ?? "pending")}</span>
+          </div>
+          {planActions.length ? (
+            <ol className="plan-list">
+              {planActions.map((action, index) => (
+                <li key={`${String(action.tool)}-${index}`}>
+                  <span>{index + 1}</span>
+                  <div>
+                    <strong>{String(action.tool).replaceAll("_", " ")}</strong>
+                    <small>Policy checked · Idempotent mutation</small>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="panel-empty">No remediation actions proposed yet.</p>
+          )}
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Authoritative comparison</p>
+            <h2>Before / after business state</h2>
+          </div>
+          <span>Simulator source of truth</span>
+        </div>
+        <div className="state-comparison">
+          <StateCard title="Before resolution" state={detail.before_state} />
+          <div className="state-arrow" aria-hidden="true">
+            →
+          </div>
+          <StateCard title="Current state" state={detail.after_state} />
+        </div>
+      </section>
+
+      <section className="two-column two-column--timeline" id="policy">
+        <div className="panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Execution ledger</p>
+              <h2>Tool timeline</h2>
+            </div>
+          </div>
+          {detail.tool_executions.length ? (
+            <ol className="timeline">
+              {detail.tool_executions.map((execution, index) => (
+                <li key={String(execution.id ?? index)}>
+                  <i
+                    className={`timeline__dot timeline__dot--${String(execution.status)}`}
+                  />
+                  <div>
+                    <strong>
+                      {String(execution.tool).replaceAll("_", " ")}
+                    </strong>
+                    <small>
+                      {String(execution.status)} ·{" "}
+                      {String(execution.attempts ?? 1)} attempt(s)
+                    </small>
+                  </div>
+                  <time>{shortId(execution.id)}</time>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="panel-empty">No tools have been invoked.</p>
+          )}
+        </div>
+        <div className="panel invariant-panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Deterministic safeguards</p>
+              <h2>Invariant status</h2>
+            </div>
+          </div>
+          {detail.invariants.length ? (
+            <ul className="violation-list">
+              {detail.invariants.map((violation, index) => (
+                <li key={String(violation.code ?? index)}>
+                  <strong>{String(violation.code)}</strong>
+                  <span>{String(violation.status)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="clear-state">
+              <span aria-hidden="true">✓</span>
+              <strong>All invariants hold</strong>
+              <p>No policy or business-state violations detected.</p>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function App() {
+  const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<IncidentDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [seed, setSeed] = useState(7319);
+
+  const loadIncidents = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const records = await listIncidents(signal);
+      setIncidents(records);
+      setSelectedId((current) => current ?? records[0]?.id ?? null);
+      setError(null);
+    } catch (caught) {
+      if (!(caught instanceof DOMException && caught.name === "AbortError"))
+        setError(
+          caught instanceof Error ? caught.message : "Could not load incidents",
+        );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    queueMicrotask(() => void loadIncidents(controller.signal));
+    return () => controller.abort();
+  }, [loadIncidents]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    void getIncident(selectedId, controller.signal)
+      .then((next) => {
+        setDetail(next);
+        setError(null);
+        if (!terminalStatuses.has(next.incident.status))
+          return streamIncident(selectedId, setDetail, controller.signal);
+      })
+      .then(() => loadIncidents(controller.signal))
+      .catch((caught: unknown) => {
+        if (!(caught instanceof DOMException && caught.name === "AbortError"))
+          setError(
+            caught instanceof Error ? caught.message : "Live update failed",
+          );
+      });
+    return () => controller.abort();
+  }, [loadIncidents, selectedId]);
+
+  const selectedIncident = useMemo(
+    () => incidents.find((incident) => incident.id === selectedId),
+    [incidents, selectedId],
+  );
+
+  function selectIncident(id: string) {
+    setDetail(null);
+    setSelectedId(id);
+  }
+
+  async function handleLaunch() {
+    setLaunching(true);
+    setError(null);
+    try {
+      const launched = await launchScenario(seed);
+      selectIncident(launched.incident_id);
+      await loadIncidents();
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "Scenario launch failed",
+      );
+    } finally {
+      setLaunching(false);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand__mark" aria-hidden="true">
+            R
+          </span>
+          <div>
+            <strong>ResolveAI</strong>
+            <small>Operations control</small>
+          </div>
+        </div>
+        <nav aria-label="Primary navigation">
+          <a className="active" href="#incidents">
+            <span>⌁</span> Incidents
+          </a>
+          <a href="#workflow">
+            <span>◇</span> Workflows
+          </a>
+          <a href="#policy">
+            <span>⌾</span> Policy monitor
+          </a>
+        </nav>
+        <div className="environment-card">
+          <span>
+            <i /> Systems operational
+          </span>
+          <small>Local demo · Alpha Shop</small>
+        </div>
+      </aside>
+      <section className="incident-rail" id="incidents">
+        <header>
+          <div>
+            <p className="eyebrow">Operations queue</p>
+            <h2>Incidents</h2>
+          </div>
+          <span>{incidents.length}</span>
+        </header>
+        <div className="launcher">
+          <label htmlFor="scenario-seed">Scenario seed</label>
+          <div>
+            <input
+              id="scenario-seed"
+              type="number"
+              value={seed}
+              onChange={(event) => setSeed(Number(event.target.value))}
+            />
+            <button
+              type="button"
+              disabled={launching}
+              onClick={() => void handleLaunch()}
+            >
+              {launching ? "Launching…" : "Launch scenario"}
+            </button>
+          </div>
+          <small>Payment captured · order missing</small>
+        </div>
+        {loading ? (
+          <DetailSkeleton />
+        ) : (
+          <IncidentList
+            incidents={incidents}
+            selected={selectedId}
+            onSelect={selectIncident}
+          />
+        )}
+      </section>
+      <main className="main-content">
+        <div className="topbar">
+          <span>
+            <i /> Live tenant feed
+          </span>
+          <div className="operator">AO</div>
+        </div>
+        {error ? (
+          <div className="error-banner" role="alert">
+            <div>
+              <strong>Console connection issue</strong>
+              <p>{error}</p>
+            </div>
+            <button type="button" onClick={() => void loadIncidents()}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+        <div aria-live="polite">
+          {selectedId && !detail ? <DetailSkeleton /> : null}
+          {detail ? <IncidentWorkspace detail={detail} /> : null}
+          {!detail && !selectedId ? (
+            <div className="welcome-state">
+              <span aria-hidden="true">⌁</span>
+              <h1>Resolution workspace</h1>
+              <p>
+                Select an incident or launch a scenario to observe deterministic
+                recovery.
+              </p>
+            </div>
+          ) : null}
+        </div>
+        {selectedIncident ? (
+          <span className="sr-only">Selected {selectedIncident.title}</span>
+        ) : null}
+      </main>
+    </div>
+  );
+}

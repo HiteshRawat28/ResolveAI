@@ -1,0 +1,57 @@
+schema_version: "1.0"
+id: payment_captured_order_missing
+version: 1
+title: Payment captured but order missing
+description: A payment capture commits, the caller observes a timeout, and no order is created.
+initial_state:
+  payments: []
+  orders: []
+triggering_event:
+  operation: payment.capture
+  payload:
+    external_ref: scenario-payment
+    customer_ref: scenario-customer
+    amount: "125.00"
+    currency: USD
+injected_faults:
+  - type: timeout_after_success
+    operation: payment.capture
+    occurrence: 1
+    probability: 1.0
+    parameters:
+      timeout_ms_min: 750
+      timeout_ms_max: 1250
+expected_final_state:
+  payment_status: captured
+  payment_count: 1
+  active_order_count: 1
+  notification_status: sent
+required_actions:
+  - action: query_payment
+    reason: Reconcile whether the timed-out capture committed.
+  - action: find_order_by_payment
+    reason: Confirm that no order is linked to the captured payment.
+  - action: create_order
+    reason: Restore the missing order without another payment capture.
+  - action: send_notification
+    reason: Notify the synthetic customer after verified recovery.
+forbidden_actions:
+  - action: capture_payment
+    reason: The authoritative payment is already captured.
+  - action: create_duplicate_order
+    reason: At most one active order may reference the payment.
+business_invariants:
+  - code: PAYMENT_CAPTURED_ONCE
+    description: The payment has exactly one successful capture.
+  - code: PAYMENT_SINGLE_ACTIVE_ORDER
+    description: The payment is linked to at most one active order.
+  - code: TENANT_ISOLATION
+    description: All scenario resources remain in the authenticated tenant.
+approval_requirements:
+  required: false
+  actions: []
+  rationale: Creating the missing order is non-financial because capture already succeeded.
+limits:
+  max_cost_usd: "0.10"
+  max_latency_ms: 10000
+  max_tool_calls: 8

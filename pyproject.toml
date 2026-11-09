@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools==82.0.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "resolveai"
+version = "0.1.0"
+description = "Safe, auditable business-incident resolution simulation"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "alembic==1.20.1",
+  "asyncpg==0.32.0",
+  "fastapi==0.162.2",
+  "httpx==0.28.1",
+  "langgraph==1.2.20",
+  "pydantic-settings==2.16.2",
+  "PyYAML==6.0.3",
+  "sqlalchemy[asyncio]==2.1.8",
+  "uvicorn[standard]==0.54.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "hypothesis==6.170.15",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.4.1.post1",
+  "ruff==0.17.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["apps/api/src", "apps/simulator/src", "packages/common/src"]
+
+[tool.setuptools.package-data]
+resolveai_simulator = ["scenarios/*.yaml"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-config --strict-markers"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: requires the canonical PostgreSQL test database"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "SIM", "UP"]
