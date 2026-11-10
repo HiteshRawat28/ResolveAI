@@ -211,6 +211,15 @@ async def test_payment_captured_order_missing_reaches_verified_resolution(admin_
     assert capture_audits == order_audits == 1
     assert persisted_incident.status is IncidentStatus.RESOLVED
     assert len(plans) == 1 and plans[0].status is ResolutionPlanStatus.COMPLETED
-    assert len(runs) == 6 and all(run.status is AgentRunStatus.SUCCEEDED for run in runs)
+    assert len(runs) == 7 and all(run.status is AgentRunStatus.SUCCEEDED for run in runs)
+    model_runs = [
+        run for run in runs if run.role.value in {"supervisor", "investigator", "planner"}
+    ]
+    assert len(model_runs) == 5
+    assert all(run.input_summary.get("prompt_version") for run in model_runs)
+    assert all((run.output_summary or {}).get("model_call") for run in model_runs)
+    assert all(
+        (run.output_summary or {})["model_call"]["estimated_cost_usd"] == "0" for run in model_runs
+    )
     assert len(executions) == 8
     assert open_violations == 0

@@ -1,8 +1,8 @@
-# Deterministic LangGraph Orchestration
+# Provider-Neutral LangGraph Orchestration
 
 ## Status
 
-The first scripted orchestration for `payment_captured_order_missing` is **Implemented** and **Verified**. It uses LangGraph `1.2.20` and no real model provider.
+The first orchestration for `payment_captured_order_missing` is **Implemented** and **Verified**. It uses LangGraph `1.2.20`, a provider-neutral structured-model interface, a credential-free scripted default, and an opt-in OpenAI implementation.
 
 ## Typed State
 
@@ -20,7 +20,7 @@ flowchart LR
     P --> J[Parallel join]
     O --> J
     I --> J
-    J --> PL[Planner: scripted model]
+    J --> PL[Planner: structured model]
     PL --> R[Policy / risk check]
     R -->|allow| E[Executor]
     R -->|deny or approval| X[Stop safely]
@@ -32,14 +32,16 @@ flowchart LR
 
 The three investigator nodes use separate tenant-scoped database transactions and therefore execute safely in parallel without sharing an `AsyncSession`. All investigator tools are read-only. LangGraph waits for all three branches before invoking the planner.
 
-## Scripted Model Contract
+## Model Contract and Deterministic Compiler
 
-`ScriptedResolutionModel` is a deterministic structured-output fixture. For the first scenario it requires authoritative evidence that the payment is captured and no order is linked, then proposes exactly two schema-validated actions:
+The supervisor, payment/order/inventory investigators, and planner use versioned prompts and strict Pydantic outputs through the same provider protocol. Normal development and tests use `ScriptedModelProvider`; `OpenAIModelProvider` uses the Responses API. Every call records prompt version/hash, model, attempts, token counts, latency, and estimated cost on its tenant-scoped `AgentRun`.
+
+Investigators receive no mutation tools. In fact, model requests receive no tool definitions at all: application code invokes each fixed read tool and supplies only the resulting structured evidence. The planner may recommend only two allow-listed action names for the first scenario. Deterministic code requires authoritative evidence that the payment is captured and no order is linked, rejects unknown evidence references or action sequences, and compiles exact typed arguments and stable idempotency keys:
 
 1. create the missing order with a stable incident-derived idempotency key;
 2. send the recovery notification with a separate stable key.
 
-The planner persists an immutable-oriented versioned `ResolutionPlan` and its canonical hash. The policy node independently evaluates every action and advances only an allowed plan.
+The planner persists an immutable-oriented versioned `ResolutionPlan` and its canonical hash. The policy node independently evaluates every compiled action and advances only an allowed plan. Provider failure, refusal, malformed output, or schema failure is recorded with a safe error code and fails the workflow closed.
 
 ## Independent Verification
 

@@ -292,7 +292,7 @@ Keep policy and permissions outside the scripted model. Stop the graph on policy
 - Graph topology and state merging are deterministic and directly testable.
 - The first scenario uses the same tools, policy, idempotency, persistence, and verification boundaries intended for a future model.
 - Separate node transactions make actual parallel investigation safe, at the cost of not having one graph-wide database transaction.
-- A provider-neutral model adapter and persistent graph checkpointing remain future work.
+- ADR-016 later introduced the provider-neutral adapter; persistent graph checkpointing remains future work.
 - LangGraph introduces transitive LangChain runtime packages; no LangSmith service or credentials are required.
 
 ## ADR-015: Project Persisted Operations State and Stream It with Authenticated SSE
@@ -319,12 +319,35 @@ Run deterministic orchestration as a supervised in-process task for this phase a
 - Synthetic bearer tokens are local-only and must be replaced before production deployment.
 - SSE is one-way by design; approvals and other interactive operations will use explicit idempotent HTTP commands.
 
+## ADR-016: Use a Provider-Neutral Structured-Model Boundary
+
+- **Status:** Accepted
+- **Date:** 2026-11-10
+
+### Context
+
+Phase 2 needs real model-backed supervision, investigation, and planning without making safety or normal tests depend on an external provider. Model output remains untrusted, investigators must not gain mutations, provider failures need bounded behavior, and operators need usage/cost visibility without retaining hidden reasoning.
+
+### Decision
+
+Define a narrow asynchronous provider protocol that accepts a versioned prompt, structured input, and a strict Pydantic output type. Keep a deterministic scripted provider as the default and add an OpenAI Responses API implementation over the existing `httpx` dependency. Request strict JSON-schema output with storage disabled. Do not send tools to any model request; invoke investigator read tools in application code and compile planner action names into exact typed mutations deterministically.
+
+Configure provider, model, timeout, attempt count, retry bounds, endpoint, API key, and explicit per-token cost rates through validated environment variables. Retry bounded transient transport, rate-limit, and provider failures with jitter and `Retry-After`; fail closed for quota, authentication, refusal, or invalid output. Store structured decisions plus provider/model, prompt version/hash, response ID, attempts, token counts, latency, and estimated cost in `AgentRun`, never API keys or private reasoning.
+
+### Consequences
+
+- Normal unit, integration, browser, and scripted runtime paths require no provider key or network access.
+- OpenAI is opt-in and configuration fails at startup if selected without a key.
+- Prompt changes require a new `name.vN` file and are attributable by identifier and content hash.
+- Pricing is deployment configuration and defaults to zero rather than embedding rates that can become stale.
+- Provider recommendations cannot bypass role permissions, typed tool schemas, policy, approvals, idempotency, execution, or independent verification.
+- Live provider tests remain an explicit, non-gating compatibility suite.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:
 
-1. Model provider and provider-neutral adapter implementation beyond the scripted contract.
-2. Authentication approach beyond synthetic local development.
-3. Background job/worker mechanism and whether one is initially necessary.
-4. Tenant-specific thresholds plus approval revocation semantics beyond status/expiry.
-5. Audit and idempotency retention periods.
+1. Authentication approach beyond synthetic local development.
+2. Background job/worker mechanism and whether one is initially necessary.
+3. Tenant-specific thresholds plus approval revocation semantics beyond status/expiry.
+4. Audit and idempotency retention periods.

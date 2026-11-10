@@ -1,6 +1,6 @@
 # ResolveAI
 
-ResolveAI is a production-style simulation of safe, auditable business-incident resolution for an e-commerce company. The repository contains the runnable stack, multi-tenant control-plane persistence, deterministic authenticated simulator/scenario APIs, typed role-constrained agent tools, deterministic policy/invariant enforcement, a scripted LangGraph workflow, and a live operations console for payment-captured/order-missing incidents. Real model calls are not implemented yet.
+ResolveAI is a production-style simulation of safe, auditable business-incident resolution for an e-commerce company. The repository contains the runnable stack, multi-tenant control-plane persistence, deterministic authenticated simulator/scenario APIs, typed role-constrained agent tools, deterministic policy/invariant enforcement, a provider-neutral LangGraph workflow, and a live operations console for payment-captured/order-missing incidents. The default scripted provider is credential-free; an opt-in OpenAI provider drives the supervisor, investigators, and planner while deterministic code retains authority over policy, execution, and verification.
 
 ## Repository layout
 
@@ -60,7 +60,7 @@ make e2e
 
 The integration suite deliberately clears fixture tables. `make e2e` runs migrations and seed data before starting its browser test, so no manual repair step is required. Its first run downloads the pinned Playwright browser image and requires container-registry access; subsequent runs use the local image cache.
 
-The simulator's authenticated business/scenario contracts are documented in [`docs/SIMULATOR_API.md`](docs/SIMULATOR_API.md). Agent capability, retry, idempotency, and audit contracts are documented in [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md), policy rules in [`docs/POLICY_ENGINE.md`](docs/POLICY_ENGINE.md), and the graph runtime in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md). Local-only tenant-bound credentials are listed in `.env.example`.
+The simulator's authenticated business/scenario contracts are documented in [`docs/SIMULATOR_API.md`](docs/SIMULATOR_API.md). Agent capability, retry, idempotency, and audit contracts are documented in [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md), model configuration in [`docs/LLM_PROVIDER.md`](docs/LLM_PROVIDER.md), policy rules in [`docs/POLICY_ENGINE.md`](docs/POLICY_ENGINE.md), and the graph runtime in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md). Local-only tenant-bound credentials are listed in `.env.example`.
 
 Stop the stack with:
 
@@ -84,5 +84,7 @@ See `docs/BUILD_STATE.md` for verified commands, known issues, and the exact nex
 ## Configuration
 
 Both Python services validate required configuration at startup. `DATABASE_URL` must use the `postgresql+asyncpg://` scheme. Docker Compose derives it from the PostgreSQL variables in `.env.example`; `SIMULATOR_TENANT_TOKENS` maps trusted API tenant context to simulator credentials, `DEMO_API_TOKENS` maps synthetic local console credentials to fixed tenant/actor identities, and `HIGH_VALUE_REFUND_THRESHOLD` configures the strict-above approval boundary. Logs are emitted as one JSON object per line and include service, environment, level, event, and request correlation fields.
+
+`LLM_PROVIDER=scripted` is the safe default and requires no API key. To use OpenAI, set `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `LLM_MODEL`, and current input/output price rates in `.env`, then rebuild the API. Model calls use bounded retries and strict Pydantic outputs; no mutation tools are sent to investigator agents. See `docs/LLM_PROVIDER.md` for all settings and the opt-in live test.
 
 Runtime data access uses the restricted `resolveai_app` PostgreSQL role. Migration and seed commands use the database-owner connection separately. The operations routes use local-only synthetic bearer tokens and are not a production identity design.

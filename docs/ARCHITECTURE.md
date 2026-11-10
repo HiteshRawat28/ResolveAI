@@ -2,7 +2,7 @@
 
 ## Status
 
-The deployment scaffold, core multi-tenant persistence, deterministic simulator and first seeded scenario, typed control-plane agent tools, deterministic policy/invariant engine, first scripted LangGraph workflow, local operations API, authenticated SSE projections, and operations console are implemented and verified. Production identity, durable workflow execution, the remaining core scenarios, and real model integration remain planned.
+The deployment scaffold, core multi-tenant persistence, deterministic simulator and first seeded scenario, typed control-plane agent tools, deterministic policy/invariant engine, provider-neutral LangGraph workflow, local operations API, authenticated SSE projections, and operations console are implemented and verified. Production identity, durable workflow execution, and the remaining core scenarios remain planned.
 
 ## Architectural Shape
 
@@ -11,7 +11,7 @@ ResolveAI begins with a modular-monolith control plane served by FastAPI and a s
 The system has three logical planes:
 
 1. **Simulation plane (`apps/simulator`)**: authoritative payment, order, inventory, notification, and webhook modules are implemented behind authenticated internal APIs. A strict versioned scenario catalog, deterministic seeded fault planner, and persisted tenant-scoped scenario runs provide controlled fault injection.
-2. **Resolution control plane (`apps/api`)**: incident lifecycle, agent orchestration, evidence, plans, policy, approvals, action dispatch, verification, and audit. Its core SQLAlchemy records, tenant-aware repositories, deterministic state maps, role-filtered typed tool layer, policy/invariant engine, and scripted LangGraph workflow exist today; real model execution does not.
+2. **Resolution control plane (`apps/api`)**: incident lifecycle, agent orchestration, evidence, plans, policy, approvals, action dispatch, verification, and audit. Its core SQLAlchemy records, tenant-aware repositories, deterministic state maps, role-filtered typed tool layer, policy/invariant engine, and provider-neutral LangGraph workflow exist today. Scripted and OpenAI providers share strict structured-output schemas; provider output never bypasses deterministic controls.
 3. **Operator plane (`apps/web`)**: React/Vite operations console for launching the first scenario and inspecting tenant-scoped incidents, authoritative business state, workflow topology, structured evidence, plans, tool executions, invariants, verification, and before/after outcomes. Approval interaction is not implemented yet.
 
 `packages/common` contains only configuration, JSON logging/request correlation, and health primitives shared by both Python services. New shared modules require demonstrated use by more than one application.
@@ -50,6 +50,8 @@ Scenario YAML is immutable input, not executable code. The catalog validates it 
 - **Verifier** obtains fresh reads through authoritative domain interfaces and evaluates predefined invariants independently.
 
 The implemented tool registry makes capabilities discoverable by agent role and rechecks permission at invocation. Investigator, planner, executor, and verifier roles may use declared read tools; only the executor receives mutations. Simulator-backed tools call tenant-authenticated HTTP contracts, while incident-event retrieval stays within the tenant-scoped control-plane repository. `docs/AGENT_TOOLS.md` is the detailed contract.
+
+The supervisor, investigators, and planner call a provider-neutral structured-model interface. They receive structured, explicitly untrusted evidence and versioned prompts, never tenant credentials or arbitrary network access. Model requests contain no tool definitions. Investigator reads are selected and invoked by application code; planner output can name only allow-listed action types, and deterministic code compiles the exact arguments and idempotency keys. The scripted implementation is the credential-free default and the OpenAI implementation uses strict JSON-schema output. `docs/LLM_PROVIDER.md` is the detailed provider contract.
 
 All model responses use versioned schemas and are rejected on validation failure. Agent-visible identifiers are opaque and tenant-scoped. An agent never selects or overrides the trusted tenant context.
 
@@ -141,7 +143,7 @@ Application-level repository predicates remain mandatory despite row-level secur
 
 ## Audit and Observability
 
-Audit events are append-only and capture who/what/when/resource/outcome plus redacted structured details. Evidence payloads and plans are content-hashed so later changes are detectable. Operational telemetry will include correlation IDs, incident IDs, action IDs, latency, retry count, policy outcome, and verification outcome without exposing secrets or unnecessary personal data.
+Audit events are append-only and capture who/what/when/resource/outcome plus redacted structured details. Evidence payloads and plans are content-hashed so later changes are detectable. Operational telemetry includes correlation IDs, incident IDs, action IDs, model provider/model, prompt version/hash, token counts, latency, retry count, estimated model cost, policy outcome, and verification outcome without exposing secrets or unnecessary personal data.
 
 Model prompts/responses may be retained only in a redacted, explicitly configured diagnostic mode. The durable product record is structured decisions and evidence, never hidden reasoning.
 

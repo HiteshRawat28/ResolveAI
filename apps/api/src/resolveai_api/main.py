@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from .config import ApiSettings
 from .db.session import TenantDatabase
+from .llm.factory import build_model_provider
 from .operations.api import router as operations_router
 from .operations.service import OperationsService
 from .orchestration.service import ResolutionWorkflow
@@ -31,9 +32,11 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         timeout_seconds=resolved_settings.simulator_timeout_seconds,
         read_max_attempts=resolved_settings.simulator_read_max_attempts,
     )
+    model_provider = build_model_provider(resolved_settings)
     workflow = ResolutionWorkflow(
         database,
         simulator,
+        model_provider=model_provider,
         high_value_refund_threshold=resolved_settings.high_value_refund_threshold,
     )
     workflow_tasks: set[asyncio.Task[None]] = set()
@@ -57,6 +60,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     application.state.database_engine = engine
     application.state.database = database
     application.state.simulator_client = simulator
+    application.state.model_provider = model_provider
     application.state.workflow = workflow
     application.state.operations = OperationsService(database, simulator, workflow)
     application.state.workflow_tasks = workflow_tasks

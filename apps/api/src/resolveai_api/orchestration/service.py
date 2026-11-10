@@ -3,11 +3,12 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Literal, TypeVar, cast
 from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +23,18 @@ from resolveai_api.domain.enums import (
 )
 from resolveai_api.domain.models import AgentRun, Incident, IncidentEvent, ResolutionPlan
 from resolveai_api.domain.services import IncidentService
+from resolveai_api.llm.prompts import PromptRepository
+from resolveai_api.llm.provider import (
+    ModelProviderError,
+    ScriptedModelProvider,
+    StructuredModelProvider,
+)
+from resolveai_api.llm.schemas import (
+    InvestigatorDecision,
+    ModelCallResult,
+    PlannerDecision,
+    SupervisorDecision,
+)
 from resolveai_api.policy.engine import PolicyInvariantEngine
 from resolveai_api.policy.schemas import PolicyDecision
 from resolveai_api.security.context import TenantContext
@@ -51,71 +64,12 @@ from .schemas import (
     WorkflowState,
 )
 
+ModelOutputT = TypeVar("ModelOutputT", bound=BaseModel)
+
 
 @dataclass(frozen=True, slots=True)
 class WorkflowRuntimeContext:
     tenant: TenantContext
-
-
-class ScriptedResolutionModel:
-    """Deterministic structured-output stand-in for a future model adapter."""
-
-    def propose(self, state: WorkflowState) -> ScriptedPlan:
-        payment_evidence = next(item for item in state["evidence"] if item.id == "payment.state")
-        order_evidence = next(item for item in state["evidence"] if item.id == "order.by_payment")
-        payment = payment_evidence.facts
-        orders = order_evidence.facts["orders"]
-        if payment["status"] != "captured" or orders:
-            return ScriptedPlan(
-                actions=[],
-                verification_criteria=["authoritative state requires no remediation"],
-                root_causes=[],
-            )
-
-        incident_id = state["incident"].id
-        payment_id = state["incident"].payment_id
-        root_cause = CandidateRootCause(
-            code="CAPTURE_COMMITTED_ORDER_CREATE_MISSING",
-            summary="The payment capture committed, but no order was created after the timeout.",
-            confidence=Decimal("1.0"),
-            evidence_ids=[payment_evidence.id, order_evidence.id],
-        )
-        raw_plan = {
-            "actions": [
-                {
-                    "tool": "create_order",
-                    "input": {
-                        "idempotency_key": f"incident-{incident_id}-create-order-v1",
-                        "external_ref": f"recovery-{incident_id.hex[:16]}",
-                        "customer_ref": payment["customer_ref"],
-                        "payment_id": str(payment_id),
-                        "total_amount": payment["amount"],
-                        "currency": payment["currency"],
-                    },
-                },
-                {
-                    "tool": "send_notification",
-                    "input": {
-                        "idempotency_key": f"incident-{incident_id}-notify-v1",
-                        "recipient_ref": payment["customer_ref"],
-                        "channel": "email",
-                        "template": "order_recovered",
-                        "payload": {
-                            "incident_id": str(incident_id),
-                            "payment_id": str(payment_id),
-                        },
-                    },
-                },
-            ],
-            "verification_criteria": [
-                "payment remains captured exactly once",
-                "exactly one active order references the payment",
-                "recovery notification is authoritatively queryable as sent",
-                "no business invariant is violated",
-            ],
-            "root_causes": [root_cause.model_dump(mode="json")],
-        }
-        return ScriptedPlan.model_validate(raw_plan)
 
 
 class ResolutionWorkflow:
@@ -124,12 +78,14 @@ class ResolutionWorkflow:
         database: TenantDatabase,
         simulator: SimulatorClient,
         *,
-        model: ScriptedResolutionModel | None = None,
+        model_provider: StructuredModelProvider | None = None,
+        prompts: PromptRepository | None = None,
         high_value_refund_threshold: Decimal = Decimal("100.00"),
     ) -> None:
         self.database = database
         self.simulator = simulator
-        self.model = model or ScriptedResolutionModel()
+        self.model_provider = model_provider or ScriptedModelProvider()
+        self.prompts = prompts or PromptRepository()
         self.high_value_refund_threshold = high_value_refund_threshold
         self.graph = self._build_graph()
 
@@ -205,6 +161,7 @@ class ResolutionWorkflow:
     ) -> dict:
         tenant = runtime.context.tenant
         incident_state = state["incident"]
+        model_failed = False
         async with self.database.session(tenant) as session:
             incident = await IncidentRepository(session, tenant).get(incident_state.id)
             if incident is None:
@@ -212,29 +169,66 @@ class ResolutionWorkflow:
             if incident.status is IncidentStatus.DETECTED:
                 await self._transition(session, tenant, incident, IncidentStatus.INVESTIGATING)
                 incident = await IncidentRepository(session, tenant).get(incident.id)
+            run = await self._start_run(session, tenant, state, AgentRole.SUPERVISOR, "supervisor")
+            model_result = await self._call_model(
+                run,
+                "supervisor.v1",
+                {
+                    "incident": incident_state.model_dump(mode="json"),
+                    "available_read_capabilities": [
+                        "query_payment",
+                        "find_order_by_payment",
+                        "retrieve_incident_events",
+                    ],
+                },
+                SupervisorDecision,
+            )
+            if model_result is None:
+                model_failed = True
+                tasks: list[InvestigationTask] = []
+            else:
+                expected_nodes = {
+                    "payment_investigator",
+                    "order_investigator",
+                    "inventory_investigator",
+                }
+                actual_nodes = {item.node for item in model_result.output.tasks}
+                if actual_nodes != expected_nodes:
+                    await self._complete_run(
+                        run,
+                        {
+                            "model_call": model_result.usage.model_dump(mode="json"),
+                            "error": {"code": "invalid_investigation_task_set"},
+                        },
+                        succeeded=False,
+                    )
+                    model_failed = True
+                    tasks = []
+                else:
+                    tasks = [
+                        InvestigationTask(
+                            node=item.node,
+                            objective=item.objective,
+                            status="assigned",
+                        )
+                        for item in model_result.output.tasks
+                    ]
+                    await self._complete_run(
+                        run,
+                        {
+                            "decision": model_result.output.model_dump(mode="json"),
+                            "model_call": model_result.usage.model_dump(mode="json"),
+                        },
+                    )
+        if model_failed:
+            raise RuntimeError("supervisor model failed safely")
         return {
             "incident": self._workflow_incident(
                 incident,
                 payment_id=incident_state.payment_id,
                 scenario_run_id=incident_state.scenario_run_id,
             ),
-            "investigation_tasks": [
-                InvestigationTask(
-                    node="payment_investigator",
-                    objective="Confirm the authoritative payment outcome.",
-                    status="assigned",
-                ),
-                InvestigationTask(
-                    node="order_investigator",
-                    objective="Find orders linked to the payment.",
-                    status="assigned",
-                ),
-                InvestigationTask(
-                    node="inventory_investigator",
-                    objective="Determine whether inventory remediation is in scope.",
-                    status="assigned",
-                ),
-            ],
+            "investigation_tasks": tasks,
             "completed_nodes": ["supervisor"],
         }
 
@@ -242,6 +236,7 @@ class ResolutionWorkflow:
         self, state: WorkflowState, runtime: Runtime[WorkflowRuntimeContext]
     ) -> dict:
         tenant = runtime.context.tenant
+        model_failed = False
         async with self.database.session(tenant) as session:
             run = await self._start_run(session, tenant, state, AgentRole.INVESTIGATOR, "payment")
             tools = self._tools(session)
@@ -264,19 +259,32 @@ class ResolutionWorkflow:
                 execution_id=output.execution_id,
                 facts=payment.model_dump(mode="json"),
             )
-            finding = Finding(
-                id="payment.captured",
-                node="payment_investigator",
-                summary=f"Payment is authoritatively {payment.status}.",
-                evidence_ids=[evidence.id],
-            )
-            await self._complete_run(
+            model_result = await self._call_model(
                 run,
-                {
-                    "evidence": evidence.model_dump(mode="json"),
-                    "finding": finding.model_dump(mode="json"),
-                },
+                "payment_investigator.v1",
+                {"payment": evidence.facts, "evidence_id": evidence.id},
+                InvestigatorDecision,
             )
+            if model_result is None:
+                model_failed = True
+                finding = None
+            else:
+                finding = Finding(
+                    id=f"payment.{model_result.output.finding_code.lower()}",
+                    node="payment_investigator",
+                    summary=model_result.output.summary,
+                    evidence_ids=[evidence.id],
+                )
+                await self._complete_run(
+                    run,
+                    {
+                        "evidence": evidence.model_dump(mode="json"),
+                        "finding": finding.model_dump(mode="json"),
+                        "model_call": model_result.usage.model_dump(mode="json"),
+                    },
+                )
+        if model_failed or finding is None:
+            raise RuntimeError("payment investigator model failed safely")
         return {
             "investigation_tasks": [
                 InvestigationTask(
@@ -297,6 +305,7 @@ class ResolutionWorkflow:
         self, state: WorkflowState, runtime: Runtime[WorkflowRuntimeContext]
     ) -> dict:
         tenant = runtime.context.tenant
+        model_failed = False
         async with self.database.session(tenant) as session:
             run = await self._start_run(session, tenant, state, AgentRole.INVESTIGATOR, "order")
             tools = self._tools(session)
@@ -316,23 +325,36 @@ class ResolutionWorkflow:
                 execution_id=output.execution_id,
                 facts={"orders": [order.model_dump(mode="json") for order in output.orders]},
             )
-            finding = Finding(
-                id="order.missing" if not output.orders else "order.present",
-                node="order_investigator",
-                summary=(
-                    "No order is linked to the captured payment."
-                    if not output.orders
-                    else f"Found {len(output.orders)} order(s) linked to the payment."
-                ),
-                evidence_ids=[evidence.id],
-            )
-            await self._complete_run(
+            model_result = await self._call_model(
                 run,
+                "order_investigator.v1",
                 {
-                    "evidence": evidence.model_dump(mode="json"),
-                    "finding": finding.model_dump(mode="json"),
+                    "payment_id": str(state["incident"].payment_id),
+                    "orders": evidence.facts["orders"],
+                    "evidence_id": evidence.id,
                 },
+                InvestigatorDecision,
             )
+            if model_result is None:
+                model_failed = True
+                finding = None
+            else:
+                finding = Finding(
+                    id=f"order.{model_result.output.finding_code.lower()}",
+                    node="order_investigator",
+                    summary=model_result.output.summary,
+                    evidence_ids=[evidence.id],
+                )
+                await self._complete_run(
+                    run,
+                    {
+                        "evidence": evidence.model_dump(mode="json"),
+                        "finding": finding.model_dump(mode="json"),
+                        "model_call": model_result.usage.model_dump(mode="json"),
+                    },
+                )
+        if model_failed or finding is None:
+            raise RuntimeError("order investigator model failed safely")
         return {
             "investigation_tasks": [
                 InvestigationTask(
@@ -353,6 +375,7 @@ class ResolutionWorkflow:
         self, state: WorkflowState, runtime: Runtime[WorkflowRuntimeContext]
     ) -> dict:
         tenant = runtime.context.tenant
+        model_failed = False
         async with self.database.session(tenant) as session:
             run = await self._start_run(session, tenant, state, AgentRole.INVESTIGATOR, "inventory")
             tools = self._tools(session)
@@ -375,19 +398,32 @@ class ResolutionWorkflow:
                     "incident_event_count": len(output.events),
                 },
             )
-            finding = Finding(
-                id="inventory.not_applicable",
-                node="inventory_investigator",
-                summary="No inventory resource or inventory action is implicated by this incident.",
-                evidence_ids=[evidence.id],
-            )
-            await self._complete_run(
+            model_result = await self._call_model(
                 run,
-                {
-                    "evidence": evidence.model_dump(mode="json"),
-                    "finding": finding.model_dump(mode="json"),
-                },
+                "inventory_investigator.v1",
+                {"incident_scope": evidence.facts, "evidence_id": evidence.id},
+                InvestigatorDecision,
             )
+            if model_result is None:
+                model_failed = True
+                finding = None
+            else:
+                finding = Finding(
+                    id=f"inventory.{model_result.output.finding_code.lower()}",
+                    node="inventory_investigator",
+                    summary=model_result.output.summary,
+                    evidence_ids=[evidence.id],
+                )
+                await self._complete_run(
+                    run,
+                    {
+                        "evidence": evidence.model_dump(mode="json"),
+                        "finding": finding.model_dump(mode="json"),
+                        "model_call": model_result.usage.model_dump(mode="json"),
+                    },
+                )
+        if model_failed or finding is None:
+            raise RuntimeError("inventory investigator model failed safely")
         return {
             "investigation_tasks": [
                 InvestigationTask(
@@ -406,40 +442,76 @@ class ResolutionWorkflow:
 
     async def planner(self, state: WorkflowState, runtime: Runtime[WorkflowRuntimeContext]) -> dict:
         tenant = runtime.context.tenant
-        scripted_plan = self.model.propose(state)
+        model_failed = False
+        scripted_plan: ScriptedPlan | None = None
+        plan: ResolutionPlan | None = None
         async with self.database.session(tenant) as session:
             run = await self._start_run(session, tenant, state, AgentRole.PLANNER, "planner")
-            version = (
-                await session.scalar(
-                    select(func.max(ResolutionPlan.version)).where(
-                        ResolutionPlan.tenant_id == tenant.tenant_id,
-                        ResolutionPlan.incident_id == state["incident"].id,
-                    )
-                )
-                or 0
-            ) + 1
-            actions = [action.model_dump(mode="json") for action in scripted_plan.actions]
-            criteria = [{"description": item} for item in scripted_plan.verification_criteria]
-            plan_hash = self._plan_hash(version, actions, criteria)
-            plan = ResolutionPlan(
-                tenant_id=tenant.tenant_id,
-                incident_id=state["incident"].id,
-                version=version,
-                status=ResolutionPlanStatus.PROPOSED,
-                plan_hash=plan_hash,
-                actions=actions,
-                verification_criteria=criteria,
-                created_by_agent_run_id=run.id,
+            model_result = await self._call_model(
+                run,
+                "planner.v1",
+                {
+                    "incident": state["incident"].model_dump(mode="json"),
+                    "evidence": [item.model_dump(mode="json") for item in state["evidence"]],
+                    "findings": [item.model_dump(mode="json") for item in state["findings"]],
+                },
+                PlannerDecision,
             )
-            session.add(plan)
-            incident = await IncidentRepository(session, tenant).get(state["incident"].id)
-            await self._transition(session, tenant, incident, IncidentStatus.PLANNED, run.id)
-            await self._complete_run(run, scripted_plan.model_dump(mode="json"))
-            await session.flush()
+            if model_result is None:
+                model_failed = True
+            else:
+                try:
+                    scripted_plan = self._compile_plan(state, model_result.output)
+                except ValueError as exc:
+                    await self._complete_run(
+                        run,
+                        {
+                            "model_call": model_result.usage.model_dump(mode="json"),
+                            "error": {"code": str(exc)},
+                        },
+                        succeeded=False,
+                    )
+                    model_failed = True
+            if not model_failed and scripted_plan is not None and model_result is not None:
+                version = (
+                    await session.scalar(
+                        select(func.max(ResolutionPlan.version)).where(
+                            ResolutionPlan.tenant_id == tenant.tenant_id,
+                            ResolutionPlan.incident_id == state["incident"].id,
+                        )
+                    )
+                    or 0
+                ) + 1
+                actions = [action.model_dump(mode="json") for action in scripted_plan.actions]
+                criteria = [{"description": item} for item in scripted_plan.verification_criteria]
+                plan_hash = self._plan_hash(version, actions, criteria)
+                plan = ResolutionPlan(
+                    tenant_id=tenant.tenant_id,
+                    incident_id=state["incident"].id,
+                    version=version,
+                    status=ResolutionPlanStatus.PROPOSED,
+                    plan_hash=plan_hash,
+                    actions=actions,
+                    verification_criteria=criteria,
+                    created_by_agent_run_id=run.id,
+                )
+                session.add(plan)
+                incident = await IncidentRepository(session, tenant).get(state["incident"].id)
+                await self._transition(session, tenant, incident, IncidentStatus.PLANNED, run.id)
+                await self._complete_run(
+                    run,
+                    {
+                        **scripted_plan.model_dump(mode="json"),
+                        "model_call": model_result.usage.model_dump(mode="json"),
+                    },
+                )
+                await session.flush()
+        if model_failed or scripted_plan is None or plan is None:
+            raise RuntimeError("planner model failed safely")
         plan_state = ResolutionPlanState(
             id=plan.id,
-            version=version,
-            plan_hash=plan_hash,
+            version=plan.version,
+            plan_hash=plan.plan_hash,
             status=ResolutionPlanStatus.PROPOSED.value,
             actions=scripted_plan.actions,
             verification_criteria=scripted_plan.verification_criteria,
@@ -722,6 +794,103 @@ class ResolutionWorkflow:
             ),
             "completed_nodes": ["verifier"],
         }
+
+    async def _call_model(
+        self,
+        run: AgentRun,
+        prompt_identifier: str,
+        input_data: dict,
+        output_model: type[ModelOutputT],
+    ) -> ModelCallResult[ModelOutputT] | None:
+        prompt = self.prompts.load(prompt_identifier)
+        run.input_summary = {
+            **run.input_summary,
+            "prompt_version": prompt.identifier,
+            "prompt_sha256": prompt.sha256,
+        }
+        try:
+            return await self.model_provider.generate(
+                prompt=prompt,
+                input_data=input_data,
+                output_model=output_model,
+            )
+        except ModelProviderError as exc:
+            await self._complete_run(
+                run,
+                {
+                    "model_error": exc.safe_record(),
+                    "prompt_version": prompt.identifier,
+                    "prompt_sha256": prompt.sha256,
+                },
+                succeeded=False,
+            )
+            return None
+
+    @staticmethod
+    def _compile_plan(state: WorkflowState, decision: PlannerDecision) -> ScriptedPlan:
+        payment_evidence = next(item for item in state["evidence"] if item.id == "payment.state")
+        order_evidence = next(item for item in state["evidence"] if item.id == "order.by_payment")
+        payment = payment_evidence.facts
+        orders = order_evidence.facts["orders"]
+        if payment["status"] != "captured" or orders:
+            raise ValueError("authoritative_facts_do_not_support_recovery")
+        if decision.recommended_actions != ["create_order", "send_notification"]:
+            raise ValueError("unsafe_or_incomplete_model_plan")
+
+        known_evidence = {item.id for item in state["evidence"]}
+        for root_cause in decision.root_causes:
+            if not set(root_cause.evidence_ids) <= known_evidence:
+                raise ValueError("model_referenced_unknown_evidence")
+
+        incident_id = state["incident"].id
+        payment_id = state["incident"].payment_id
+        mandatory_criteria = [
+            "payment remains captured exactly once",
+            "exactly one active order references the payment",
+            "recovery notification is authoritatively queryable as sent",
+            "no business invariant is violated",
+        ]
+        criteria = list(dict.fromkeys([*decision.verification_criteria, *mandatory_criteria]))
+        return ScriptedPlan.model_validate(
+            {
+                "actions": [
+                    {
+                        "tool": "create_order",
+                        "input": {
+                            "idempotency_key": f"incident-{incident_id}-create-order-v1",
+                            "external_ref": f"recovery-{incident_id.hex[:16]}",
+                            "customer_ref": payment["customer_ref"],
+                            "payment_id": str(payment_id),
+                            "total_amount": payment["amount"],
+                            "currency": payment["currency"],
+                        },
+                    },
+                    {
+                        "tool": "send_notification",
+                        "input": {
+                            "idempotency_key": f"incident-{incident_id}-notify-v1",
+                            "recipient_ref": payment["customer_ref"],
+                            "channel": "email",
+                            "template": "order_recovered",
+                            "payload": {
+                                "incident_id": str(incident_id),
+                                "payment_id": str(payment_id),
+                            },
+                        },
+                    },
+                ],
+                "verification_criteria": criteria,
+                "root_causes": [
+                    CandidateRootCause(
+                        code=item.code,
+                        summary=item.summary,
+                        confidence=Decimal(str(item.confidence)),
+                        evidence_ids=item.evidence_ids,
+                    ).model_dump(mode="json")
+                    for item in decision.root_causes
+                ],
+            }
+        )
 
     def _tools(self, session: AsyncSession) -> AgentToolLayer:
         return AgentToolLayer(

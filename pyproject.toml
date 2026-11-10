@@ -32,12 +32,16 @@ where = ["apps/api/src", "apps/simulator/src", "packages/common/src"]
 
 [tool.setuptools.package-data]
 resolveai_simulator = ["scenarios/*.yaml"]
+resolveai_api = ["llm/prompts/*.md"]
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["integration: requires the canonical PostgreSQL test database"]
+markers = [
+  "integration: requires the canonical PostgreSQL test database",
+  "live_model: opt-in test that calls a configured external model provider",
+]
 testpaths = ["tests"]
 
 [tool.ruff]

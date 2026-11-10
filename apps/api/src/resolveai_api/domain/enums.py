@@ -116,6 +116,7 @@ class InvariantViolationStatus(StrEnum):
 
 
 class AgentRole(StrEnum):
+    SUPERVISOR = "supervisor"
     INVESTIGATOR = "investigator"
     PLANNER = "planner"
     EXECUTOR = "executor"

@@ -2,7 +2,7 @@
 
 ## Status and Objective
 
-The suite is implemented and verified for service liveness, configuration validation, request correlation, operations API authentication/tenant derivation, frontend rendering and states, control-plane state transitions, PostgreSQL tenant isolation, persisted incident events, deterministic simulator/scenario behavior, the typed agent-tool boundary, deterministic policy/invariant enforcement, and the first scripted LangGraph orchestration. Graph tests assert the parallel fan-out/join topology and deterministic scripted plan. The backend end-to-end test inspects authoritative PostgreSQL state; Playwright drives the browser from scenario launch through independently verified resolution.
+The suite is implemented and verified for service liveness, configuration validation, request correlation, operations API authentication/tenant derivation, frontend rendering and states, control-plane state transitions, PostgreSQL tenant isolation, persisted incident events, deterministic simulator/scenario behavior, the typed agent-tool boundary, deterministic policy/invariant enforcement, the provider-neutral structured-model boundary, and the first LangGraph orchestration. Graph tests assert the parallel fan-out/join topology and deterministic compiled plan. The backend end-to-end test inspects authoritative PostgreSQL state; Playwright drives the browser from scenario launch through independently verified resolution.
 
 Testing must establish real business state, isolation, and safety properties—not whether an agent produced a plausible narrative. Assertions inspect persisted domain records, action attempts, emitted events, and fresh verification reads.
 
@@ -54,7 +54,7 @@ The implemented Playwright smoke test launches the payment-captured/order-missin
 
 ### Model-contract tests
 
-Use recorded or deterministic provider fixtures in the required suite to validate provider-independent schemas and orchestration. A separate optional suite may call a real model to detect prompt/schema drift, but it must not gate deterministic correctness unless the environment explicitly supplies credentials and stable evaluation criteria.
+Use scripted or mocked-HTTP provider fixtures in the required suite to validate provider-independent schemas and orchestration. Contract tests assert strict schema requests, absence of model tools, token/cost accounting, rate-limit retry behavior, prompt-version safety, and configuration that requires a key only when OpenAI is selected. `tests/live/test_openai_provider_live.py` is skipped unless `RUN_LIVE_MODEL_TESTS=1` and `OPENAI_API_KEY` are both set; it detects prompt/schema drift but never gates deterministic correctness.
 
 No test treats model text as proof of a domain outcome.
 

@@ -2,15 +2,19 @@ from decimal import Decimal
 from typing import cast
 from uuid import uuid4
 
+import pytest
 from resolveai_api.db.session import TenantDatabase
 from resolveai_api.domain.enums import IncidentSeverity, IncidentStatus, IncidentType
+from resolveai_api.llm.prompts import PromptRepository
+from resolveai_api.llm.provider import ScriptedModelProvider
+from resolveai_api.llm.schemas import PlannerDecision
 from resolveai_api.orchestration.schemas import (
     Evidence,
     WorkflowFinalStatus,
     WorkflowIncident,
     WorkflowState,
 )
-from resolveai_api.orchestration.service import ResolutionWorkflow, ScriptedResolutionModel
+from resolveai_api.orchestration.service import ResolutionWorkflow
 from resolveai_api.tools.client import SimulatorClient
 
 
@@ -60,17 +64,31 @@ def scripted_state() -> WorkflowState:
     }
 
 
-def test_scripted_model_is_deterministic_and_schema_validated() -> None:
+@pytest.mark.asyncio
+async def test_scripted_model_is_deterministic_and_schema_validated() -> None:
     state = scripted_state()
-    model = ScriptedResolutionModel()
+    provider = ScriptedModelProvider()
+    prompt = PromptRepository().load("planner.v1")
+    input_data = {
+        "incident": state["incident"].model_dump(mode="json"),
+        "evidence": [item.model_dump(mode="json") for item in state["evidence"]],
+        "findings": [],
+    }
 
-    first = model.propose(state)
-    second = model.propose(state)
+    first_call = await provider.generate(
+        prompt=prompt, input_data=input_data, output_model=PlannerDecision
+    )
+    second_call = await provider.generate(
+        prompt=prompt, input_data=input_data, output_model=PlannerDecision
+    )
+    first = ResolutionWorkflow._compile_plan(state, first_call.output)
+    second = ResolutionWorkflow._compile_plan(state, second_call.output)
 
     assert first == second
     assert [action.tool for action in first.actions] == ["create_order", "send_notification"]
     assert first.actions[0].input.total_amount == Decimal("25.00")
     assert first.root_causes[0].code == "CAPTURE_COMMITTED_ORDER_CREATE_MISSING"
+    assert first_call.usage.prompt_version == "planner.v1"
 
 
 def test_graph_has_parallel_investigator_fanout_and_join() -> None:

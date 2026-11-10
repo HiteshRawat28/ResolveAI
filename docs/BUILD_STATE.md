@@ -16,16 +16,21 @@ Last updated: 2026-11-10
 - Added a pinned Playwright Compose runner, frontend Docker context exclusions, synthetic local console credentials, exact demo commands, and ADR-015 for persisted projections plus authenticated SSE.
 - Completed the clean-volume Phase 1 audit, fixed Compose-host browser compatibility defects, and recorded the audit in `docs/PHASE_1_REPORT.md`.
 - Revalidated the existing first LangGraph orchestration against the requested typed-state, eight-node, parallel-investigation, scripted-model, independent-verifier, and no-duplicate-effect acceptance criteria on 2026-11-10; no implementation gap was found.
+- Implemented a provider-neutral structured-model interface with credential-free scripted and opt-in OpenAI Responses API providers.
+- Converted the supervisor, payment/order/inventory investigators, and planner to versioned, strict Pydantic model calls while retaining deterministic tool selection, action compilation, policy, execution, continuous invariants, and independent verification.
+- Added bounded provider timeouts/retries, `Retry-After` rate-limit handling, safe failure classifications, prompt version/hash tracking, and durable token/latency/attempt/estimated-cost records on tenant-scoped `AgentRun` rows.
+- Added mocked provider contract tests and an opt-in live-model compatibility test that is skipped unless explicitly enabled. Normal tests and the default runtime require no API key.
 
 ## Current Repository State
 
-- Status: the Phase 1 payment-captured/order-missing vertical slice through the operations console is **Verified** from a clean Compose volume. The broader four-scenario initial release remains **Planned**.
-- Database head: `473854c485ea`; no migration was required for this UI/API projection layer.
+- Status: the Phase 1 payment-captured/order-missing vertical slice remains **Verified**. The Phase 2 provider-neutral model boundary and model-backed supervisor/investigator/planner conversion are **Implemented** and **Verified** with scripted and mocked providers. The broader four-scenario initial release remains **Planned**.
+- Database head: `d85c3f2a91b7`, adding the explicit supervisor agent role.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor identities; this is not production authentication.
 - Live updates: authenticated SSE-over-fetch keeps credentials in headers and streams validated incident-detail projections.
 - Redis: absent because no implemented workflow uses it.
-- Git: initialized on branch `main`; completed prompt work is committed before handoff.
+- Model runtime: `LLM_PROVIDER=scripted` by default; `openai` is opt-in and requires `OPENAI_API_KEY`. Provider pricing rates default to zero and must be configured for meaningful cost estimates.
+- Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
 
 ## Current Commands
 
@@ -48,6 +53,12 @@ make test
 make web-build
 make verify
 make e2e
+
+# Optional live provider compatibility test (not part of normal gates)
+RUN_LIVE_MODEL_TESTS=1 OPENAI_API_KEY=... \
+  docker compose -f infra/docker-compose.yml run --build --rm \
+  -e RUN_LIVE_MODEL_TESTS=1 -e OPENAI_API_KEY migration \
+  pytest -m live_model tests/live/test_openai_provider_live.py
 
 # Stop without deleting PostgreSQL data
 make down
@@ -108,13 +119,37 @@ Two clean-environment defects were found and fixed: Vite rejected the Compose br
 
 The PostgreSQL integration suite clears fixture data by design. Run `make seed` after `make verify` before manual UI work; `make e2e` already enforces `seed -> up -> browser test` in that order.
 
+Provider-boundary verification executed on 2026-11-10:
+
+```bash
+make migrate
+docker compose -f infra/docker-compose.yml run --build --rm migration alembic current
+docker compose -f infra/docker-compose.yml run --build --rm migration alembic check
+# Upgrade reached d85c3f2a91b7 (head); Alembic reported no pending operations.
+
+make verify
+# Ruff and ESLint passed. Ruff format checked 103 files and Prettier passed.
+# Pytest: 37 passed, 1 skipped in 5.13s. The skipped test was the explicitly
+# opt-in live OpenAI compatibility check; no API key was supplied.
+# Vitest: 4 passed in 2 files. TypeScript and the Vite production build passed
+# with 38 modules transformed.
+
+make e2e
+# Playwright Chromium: 1 passed in 1.5s through the real Compose stack and
+# model-provider-injected background workflow.
+```
+
+The test suite verified strict provider schemas, no model tool payload, token/cost recording, bounded timeout and 429 retry behavior, non-retryable quota exhaustion, key-optional scripted configuration, versioned prompt loading, deterministic action compilation, authoritative end-to-end state, and zero open invariant violations. No live provider request was executed.
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
 - Background workflow execution is in-process and has no durable LangGraph checkpoint/resume after API process loss.
 - SSE clients receive current projections but do not yet implement resumable event IDs; reconnect falls back to a fresh detail read.
 - Scenario-launch correlation is durable and idempotent for normal replay, but simultaneous first submissions with the same new key are not covered by a dedicated concurrency test.
-- The scripted model supports only payment-captured/order-missing. Provider integration and the remaining incident scenarios are not implemented.
+- The implemented prompts and deterministic action compiler support only payment-captured/order-missing; the remaining incident scenarios need their own versioned schemas/prompts and deterministic compilers.
+- OpenAI compatibility is covered by mocked HTTP tests. The opt-in live-model test was not executed because no API key was supplied.
+- Estimated model cost is only as accurate as the deployment-provided input/output rates; defaults are deliberately zero.
 - The console has been visually inspected at a desktop viewport; a persistent release screenshot, formal accessibility automation, and cross-browser/mobile visual baselines remain future work.
 - The pinned Playwright image is large and requires external registry access on its first build.
 - Idempotency and audit retention periods remain undecided.
@@ -126,7 +161,7 @@ Implement the duplicate-webhook scenario end to end through the scenario catalog
 ## Completion Criteria for the Next Task
 
 - A versioned duplicate-webhook YAML scenario declares initial state, duplicate delivery fault, required/forbidden actions, invariants, and execution limits.
-- The scripted workflow investigates duplicate receipts and applies at most one intended business effect using existing tenant, permission, policy, audit, and idempotency boundaries.
+- The provider-neutral workflow investigates duplicate receipts and applies at most one intended business effect using existing tenant, permission, policy, audit, and idempotency boundaries.
 - Independent verification reads authoritative simulator state and proves both duplicate observability and single-effect convergence.
 - Operations projections and the console accurately render the new scenario without exposing private reasoning.
 - Backend, frontend, and Playwright coverage passes and this build state records exact observed results.
