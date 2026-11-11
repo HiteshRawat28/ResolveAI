@@ -23,6 +23,7 @@ export interface IncidentDetail {
   evidence: Array<Record<string, unknown>>;
   findings: Array<Record<string, unknown>>;
   root_causes: Array<Record<string, unknown>>;
+  sources: AgentSource[];
   tool_executions: Array<Record<string, unknown>>;
   resolution_plan: Record<string, unknown> | null;
   invariants: Array<Record<string, unknown>>;
@@ -32,6 +33,23 @@ export interface IncidentDetail {
   after_state: Record<string, unknown>;
   workflow_recovery: WorkflowRecovery | null;
   approval: Approval | null;
+}
+
+export interface AgentSource {
+  id: string;
+  agent_run_id: string;
+  agent_role: string;
+  source_id: string;
+  version: number;
+  category: string;
+  title: string;
+  excerpt: string;
+  lexical_score: number;
+  semantic_score: number;
+  hybrid_score: number;
+  retrieved_at: string;
+  trust_level: "untrusted_data";
+  instructions_allowed: false;
 }
 
 export interface Approval {

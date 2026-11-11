@@ -24,6 +24,12 @@ test("reviews, approves, and resolves the payment-captured order-missing scenari
     "LOW CONFIDENCE PLAN",
   );
   await expect(
+    workspace.getByRole("heading", { name: "Grounding sources" }),
+  ).toBeVisible();
+  await expect(
+    workspace.getByText("runbook/order-recovery · v2").first(),
+  ).toBeVisible();
+  await expect(
     workspace.locator("#policy").getByText("create order"),
   ).toHaveCount(0);
   await workspace

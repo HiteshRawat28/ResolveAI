@@ -417,6 +417,47 @@ function IncidentWorkspace({
         </div>
       </section>
 
+      <section
+        className="panel sources-panel"
+        aria-label="Agent grounding sources"
+      >
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Untrusted reference data</p>
+            <h2>Grounding sources</h2>
+          </div>
+          <span>{detail.sources.length} citations</span>
+        </div>
+        {detail.sources.length ? (
+          <ol className="source-list">
+            {detail.sources.map((source) => (
+              <li key={source.id}>
+                <div className="source-list__heading">
+                  <div>
+                    <strong>{source.title}</strong>
+                    <small>
+                      {source.source_id} · v{source.version}
+                    </small>
+                  </div>
+                  <span>Untrusted data</span>
+                </div>
+                <p>{source.excerpt}</p>
+                <div className="source-list__meta">
+                  <span>{source.category.replaceAll("_", " ")}</span>
+                  <span>{source.agent_role.replaceAll("_", " ")}</span>
+                  <span>Hybrid {source.hybrid_score.toFixed(4)}</span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="panel-empty">
+            No relevant knowledge source was found. Agents continue only from
+            authoritative business evidence.
+          </p>
+        )}
+      </section>
+
       <section className="panel">
         <div className="section-heading">
           <div>

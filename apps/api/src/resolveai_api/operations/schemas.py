@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from resolveai_api.retrieval.schemas import AgentSourceView
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -85,6 +87,7 @@ class IncidentDetail(StrictModel):
     evidence: list[dict[str, Any]]
     findings: list[dict[str, Any]]
     root_causes: list[dict[str, Any]]
+    sources: list[AgentSourceView]
     tool_executions: list[dict[str, Any]]
     resolution_plan: dict[str, Any] | None
     invariants: list[dict[str, Any]]

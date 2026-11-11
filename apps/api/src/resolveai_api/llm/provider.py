@@ -120,13 +120,13 @@ class ScriptedModelProvider:
                     },
                 ]
             }
-        if identifier == "payment_investigator.v1":
+        if identifier in {"payment_investigator.v1", "payment_investigator.v2"}:
             status = str(input_data["payment"]["status"])
             return {
                 "finding_code": f"PAYMENT_{status.upper()}",
                 "summary": f"Payment is authoritatively {status}.",
             }
-        if identifier == "order_investigator.v1":
+        if identifier in {"order_investigator.v1", "order_investigator.v2"}:
             orders = input_data["orders"]
             return {
                 "finding_code": "ORDER_MISSING" if not orders else "ORDER_PRESENT",
@@ -136,12 +136,12 @@ class ScriptedModelProvider:
                     else f"Found {len(orders)} order(s) linked to the payment."
                 ),
             }
-        if identifier == "inventory_investigator.v1":
+        if identifier in {"inventory_investigator.v1", "inventory_investigator.v2"}:
             return {
                 "finding_code": "INVENTORY_NOT_APPLICABLE",
                 "summary": "No inventory resource or action is implicated by this incident.",
             }
-        if identifier == "planner.v1":
+        if identifier in {"planner.v1", "planner.v2"}:
             return {
                 "recommended_actions": ["create_order", "send_notification"],
                 "verification_criteria": [

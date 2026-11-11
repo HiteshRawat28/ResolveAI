@@ -25,11 +25,15 @@ Last updated: 2026-11-11
 - Implemented deterministic risk-based approval for high-value refunds, destructive actions, low-confidence plans, incomplete evidence, and policy exceptions. Pending requests bind the exact plan version/hash, expire, and pause the durable workflow before executor.
 - Added approver/admin authorization, approve/reject/request-changes transitions, PostgreSQL-persisted immutable approval history, fresh executor validation, restart-safe checkpoint resume, tenant approval APIs, authenticated SSE projections, and an approval inbox plus plan-review console.
 - Added approval risk unit coverage, authoritative PostgreSQL integration coverage for pending/no-action, unauthorized, approve/restart/resume, reject, request-changes, and expiry paths, plus a real-stack Playwright approval-to-resolution flow.
+- Implemented tenant-scoped grounded retrieval for refund policies, order-recovery runbooks, service documentation, historical resolved incidents, and tenant operating rules using PostgreSQL full-text search plus pgvector cosine ranking with reciprocal-rank fusion.
+- Added administrator-only ingestion, immutable source versions, SHA-256 document/chunk hashes, effective-date and JSON metadata filters, idempotent identical replay, changed-content rejection, structured conflicting-policy detection, and explicit untrusted-data model envelopes.
+- Grounded the payment, order, and inventory investigators plus planner with versioned v2 prompts. Persisted source/version/excerpt/score citations per agent run and added a responsive Grounding sources panel without storing or displaying private reasoning.
+- Added two-tenant PostgreSQL retrieval tests for row isolation, effective versions, hybrid lexical/semantic behavior, long multi-term queries, conflicts, injected instructions, hashes, and empty results. The real browser flow verifies the current order-recovery runbook citation.
 
 ## Current Repository State
 
-- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, and risk-based human approval are **Implemented** and **Verified**. The broader four-scenario initial release remains **Planned**.
-- Database head: `c4a91d2e7b63`, adding exact-plan approval risk metadata and immutable approval audit history. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
+- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, and grounded hybrid retrieval are **Implemented** and **Verified**. The broader four-scenario initial release remains **Planned**.
+- Database head: `9d72e4a6c1f8`, adding pgvector-backed versioned knowledge chunks and persisted agent source citations. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor/role identities; the default console identity is the seeded Alpha approver. This is not production authentication.
 - Live updates: authenticated SSE-over-fetch keeps credentials in headers and streams validated incident-detail projections.
@@ -37,7 +41,9 @@ Last updated: 2026-11-11
 - Workflow runtime: PostgreSQL checkpoints plus a `workflow_runs` lease/control record. Replay is read-only and can never re-execute mutations.
 - Approval runtime: PostgreSQL request and append-only history records bind the current plan hash. Pending requests pause before executor; approval resumes the original checkpoint; reject/request-changes terminate it in review.
 - Model runtime: `LLM_PROVIDER=scripted` by default; `openai` is opt-in and requires `OPENAI_API_KEY`. Provider pricing rates default to zero and must be configured for meaningful cost estimates.
+- Retrieval runtime: PostgreSQL stores generated English search vectors and 96-dimensional local deterministic embeddings. All filters are tenant/effective-date scoped, and every model-facing result is marked untrusted data with instructions forbidden.
 - Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
+- Task sequencing: the grounded-retrieval request intentionally superseded the previously recorded duplicate-webhook next task; that scenario is restored below as the exact next task.
 
 ## Current Commands
 
@@ -204,6 +210,42 @@ make e2e
 
 The PostgreSQL approval integration tests reconstructed both the workflow coordinator and approval service to simulate service restart. They proved that pending approval produced no order or create-order tool execution, an operator could not approve, an approver resumed the stored checkpoint to exactly one order, rejection and request-changes prevented execution, and an expired request was persisted as expired and could not be reused. Request and decision transitions were read back from immutable audit history.
 
+Grounded-retrieval verification executed on 2026-11-11:
+
+```bash
+make migrate
+docker compose -f infra/docker-compose.yml run --rm --no-deps \
+  --user "$(id -u):$(id -g)" -v "$PWD:/workspace" migration alembic check
+# PostgreSQL upgraded to 9d72e4a6c1f8 (head); Alembic reported no pending operations.
+
+make test
+# Pytest: 45 passed, 1 skipped in 19.60s. The skipped test was the opt-in live
+# OpenAI compatibility test. Vitest: 4 passed in 2 files.
+
+make lint
+make format-check
+make web-build
+# Ruff and ESLint passed; Ruff checked 125 formatted files; Prettier passed.
+# TypeScript and Vite production build passed with 38 modules transformed.
+
+make e2e
+# The first run exposed an over-constrained full-text query and failed its source
+# assertion. Query terms were safely OR-combined, a regression assertion was added,
+# and the rerun passed: Playwright Chromium, 1 passed in 2.5s. The browser observed
+# the v2 order-recovery citation, approval pause/resume, and verified resolution.
+
+make verify
+# Final gate: Ruff, ESLint, Ruff format (125 files), and Prettier passed.
+# Pytest: 45 passed, 1 skipped in 7.25s. Vitest: 4 passed in 2 files.
+# TypeScript and Vite production build passed with 38 modules transformed.
+
+make seed && make smoke
+# Restored the two-tenant demo after integration cleanup; API, simulator, and web
+# health checks passed and all five knowledge categories were seeded per tenant.
+```
+
+The focused PostgreSQL retrieval suite passed 2 tests and exercised two-tenant filtering, effective-date selection, content-hash replay/conflict, lexical and semantic-only matching, structured active-policy conflicts, prompt-injection containment, metadata filtering, and honest no-result behavior. No external embedding or model request was made.
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
@@ -215,6 +257,8 @@ The PostgreSQL approval integration tests reconstructed both the workflow coordi
 - The implemented prompts and deterministic action compiler support only payment-captured/order-missing; the remaining incident scenarios need their own versioned schemas/prompts and deterministic compilers.
 - OpenAI compatibility is covered by mocked HTTP tests. The opt-in live-model test was not executed because no API key was supplied.
 - Estimated model cost is only as accurate as the deployment-provided input/output rates; defaults are deliberately zero.
+- The deterministic local embedding is a repeatable credential-free baseline, not a production-quality semantic embedding model. Recall/quality evaluation and a production embedding provider remain future work.
+- Knowledge ingestion is synchronous and intended for current document sizes; bulk ingestion jobs, deletion/retention policy, and re-embedding migrations are not yet implemented.
 - The console has been visually inspected at a desktop viewport; a persistent release screenshot, formal accessibility automation, and cross-browser/mobile visual baselines remain future work.
 - The pinned Playwright image is large and requires external registry access on its first build.
 - Idempotency and audit retention periods remain undecided.

@@ -17,6 +17,7 @@ from .operations.api import router as operations_router
 from .operations.service import OperationsService
 from .orchestration.durable import DurableWorkflowCoordinator
 from .orchestration.service import ResolutionWorkflow
+from .retrieval.application import KnowledgeApplication
 from .security.context import TenantContext
 from .tools.client import SimulatorClient
 
@@ -110,6 +111,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         database, simulator, workflow, workflow_coordinator
     )
     application.state.approvals = ApprovalService(database, workflow_coordinator)
+    application.state.knowledge = KnowledgeApplication(database)
     application.state.workflow_tasks = workflow_tasks
     application.add_middleware(RequestLoggingMiddleware)
     application.add_middleware(

@@ -47,6 +47,8 @@ from resolveai_api.llm.schemas import (
 )
 from resolveai_api.policy.engine import PolicyInvariantEngine
 from resolveai_api.policy.schemas import PolicyDecision
+from resolveai_api.retrieval.schemas import KnowledgeCategory, RetrievalQuery
+from resolveai_api.retrieval.service import KnowledgeRepository
 from resolveai_api.security.context import TenantContext
 from resolveai_api.tools.client import SimulatorClient
 from resolveai_api.tools.schemas import (
@@ -320,10 +322,26 @@ class ResolutionWorkflow:
                 execution_id=output.execution_id,
                 facts=payment.model_dump(mode="json"),
             )
+            sources = await self._ground_sources(
+                session,
+                tenant,
+                run,
+                state,
+                query="captured payment refund timeout reconciliation policy",
+                categories=[
+                    KnowledgeCategory.REFUND_POLICY,
+                    KnowledgeCategory.SERVICE_DOCUMENTATION,
+                    KnowledgeCategory.TENANT_OPERATING_RULE,
+                ],
+            )
             model_result = await self._call_model(
                 run,
-                "payment_investigator.v1",
-                {"payment": evidence.facts, "evidence_id": evidence.id},
+                "payment_investigator.v2",
+                {
+                    "payment": evidence.facts,
+                    "evidence_id": evidence.id,
+                    "retrieved_sources": sources,
+                },
                 InvestigatorDecision,
             )
             if model_result is None:
@@ -341,6 +359,7 @@ class ResolutionWorkflow:
                     {
                         "evidence": evidence.model_dump(mode="json"),
                         "finding": finding.model_dump(mode="json"),
+                        "source_references": self._source_references(sources),
                         "model_call": model_result.usage.model_dump(mode="json"),
                     },
                 )
@@ -386,13 +405,27 @@ class ResolutionWorkflow:
                 execution_id=output.execution_id,
                 facts={"orders": [order.model_dump(mode="json") for order in output.orders]},
             )
+            sources = await self._ground_sources(
+                session,
+                tenant,
+                run,
+                state,
+                query="payment captured order missing idempotent order recovery runbook",
+                categories=[
+                    KnowledgeCategory.ORDER_RECOVERY_RUNBOOK,
+                    KnowledgeCategory.SERVICE_DOCUMENTATION,
+                    KnowledgeCategory.HISTORICAL_INCIDENT,
+                    KnowledgeCategory.TENANT_OPERATING_RULE,
+                ],
+            )
             model_result = await self._call_model(
                 run,
-                "order_investigator.v1",
+                "order_investigator.v2",
                 {
                     "payment_id": str(state["incident"].payment_id),
                     "orders": evidence.facts["orders"],
                     "evidence_id": evidence.id,
+                    "retrieved_sources": sources,
                 },
                 InvestigatorDecision,
             )
@@ -411,6 +444,7 @@ class ResolutionWorkflow:
                     {
                         "evidence": evidence.model_dump(mode="json"),
                         "finding": finding.model_dump(mode="json"),
+                        "source_references": self._source_references(sources),
                         "model_call": model_result.usage.model_dump(mode="json"),
                     },
                 )
@@ -459,10 +493,25 @@ class ResolutionWorkflow:
                     "incident_event_count": len(output.events),
                 },
             )
+            sources = await self._ground_sources(
+                session,
+                tenant,
+                run,
+                state,
+                query="inventory reservation order recovery tenant operating rules",
+                categories=[
+                    KnowledgeCategory.SERVICE_DOCUMENTATION,
+                    KnowledgeCategory.TENANT_OPERATING_RULE,
+                ],
+            )
             model_result = await self._call_model(
                 run,
-                "inventory_investigator.v1",
-                {"incident_scope": evidence.facts, "evidence_id": evidence.id},
+                "inventory_investigator.v2",
+                {
+                    "incident_scope": evidence.facts,
+                    "evidence_id": evidence.id,
+                    "retrieved_sources": sources,
+                },
                 InvestigatorDecision,
             )
             if model_result is None:
@@ -480,6 +529,7 @@ class ResolutionWorkflow:
                     {
                         "evidence": evidence.model_dump(mode="json"),
                         "finding": finding.model_dump(mode="json"),
+                        "source_references": self._source_references(sources),
                         "model_call": model_result.usage.model_dump(mode="json"),
                     },
                 )
@@ -508,13 +558,22 @@ class ResolutionWorkflow:
         plan: ResolutionPlan | None = None
         async with self.database.session(tenant) as session:
             run = await self._start_run(session, tenant, state, AgentRole.PLANNER, "planner")
+            sources = await self._ground_sources(
+                session,
+                tenant,
+                run,
+                state,
+                query="captured payment missing order recovery policy historical resolution",
+                categories=list(KnowledgeCategory),
+            )
             model_result = await self._call_model(
                 run,
-                "planner.v1",
+                "planner.v2",
                 {
                     "incident": state["incident"].model_dump(mode="json"),
                     "evidence": [item.model_dump(mode="json") for item in state["evidence"]],
                     "findings": [item.model_dump(mode="json") for item in state["findings"]],
+                    "retrieved_sources": sources,
                 },
                 PlannerDecision,
             )
@@ -563,6 +622,7 @@ class ResolutionWorkflow:
                     run,
                     {
                         **scripted_plan.model_dump(mode="json"),
+                        "source_references": self._source_references(sources),
                         "model_call": model_result.usage.model_dump(mode="json"),
                     },
                 )
@@ -1009,6 +1069,44 @@ class ResolutionWorkflow:
             self.simulator,
             high_value_refund_threshold=self.high_value_refund_threshold,
         )
+
+    @staticmethod
+    async def _ground_sources(
+        session: AsyncSession,
+        tenant: TenantContext,
+        run: AgentRun,
+        state: WorkflowState,
+        *,
+        query: str,
+        categories: list[KnowledgeCategory],
+    ) -> dict:
+        knowledge = KnowledgeRepository(session, tenant)
+        response = await knowledge.retrieve(
+            RetrievalQuery(
+                text=query,
+                categories=categories,
+                as_of=datetime.now(UTC).date(),
+                limit=5,
+            )
+        )
+        await knowledge.record_agent_sources(
+            incident_id=state["incident"].id,
+            agent_run_id=run.id,
+            response=response,
+        )
+        return knowledge.sources_for_model(response)
+
+    @staticmethod
+    def _source_references(sources: dict) -> list[dict]:
+        return [
+            {
+                "source_id": item["source_id"],
+                "version": item["version"],
+                "chunk_id": item["chunk_id"],
+                "trust_level": item["trust_level"],
+            }
+            for item in sources["documents"]
+        ]
 
     @staticmethod
     async def _start_run(

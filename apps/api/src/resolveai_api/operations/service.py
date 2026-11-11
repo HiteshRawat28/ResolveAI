@@ -28,6 +28,7 @@ from resolveai_api.domain.models import (
 from resolveai_api.orchestration.durable import DurableWorkflowCoordinator
 from resolveai_api.orchestration.service import ResolutionWorkflow
 from resolveai_api.policy.schemas import AuthoritativeSnapshot
+from resolveai_api.retrieval.service import KnowledgeRepository
 from resolveai_api.security.context import TenantContext
 from resolveai_api.tools.client import SimulatorClient
 from resolveai_api.tools.schemas import NotificationRecord
@@ -290,6 +291,7 @@ class OperationsService:
             approval_view = (
                 await self._approval_view(session, context, approval) if approval else None
             )
+            sources = await KnowledgeRepository.list_agent_sources(session, context, incident_id)
 
         after = await self._authoritative_state(context, detail_seed, tools)
         evidence, findings, roots, verification = self._structured_outputs(runs)
@@ -300,6 +302,7 @@ class OperationsService:
             evidence=evidence,
             findings=findings,
             root_causes=roots,
+            sources=sources,
             tool_executions=[self._tool_view(item) for item in tools],
             resolution_plan=(
                 {
@@ -411,6 +414,7 @@ class OperationsService:
                 detail.incident.updated_at,
                 len(detail.tool_executions),
                 len(detail.evidence),
+                len(detail.sources),
                 detail.workflow_recovery.status if detail.workflow_recovery else None,
                 detail.workflow_recovery.checkpoint_id if detail.workflow_recovery else None,
                 detail.approval.status if detail.approval else None,

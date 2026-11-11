@@ -62,7 +62,7 @@ make e2e
 
 The integration suite deliberately clears fixture tables. `make e2e` runs migrations and seed data before starting its browser test, so no manual repair step is required. Its first run downloads the pinned Playwright browser image and requires container-registry access; subsequent runs use the local image cache.
 
-The simulator's authenticated business/scenario contracts are documented in [`docs/SIMULATOR_API.md`](docs/SIMULATOR_API.md). Agent capability, retry, idempotency, and audit contracts are documented in [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md), model configuration in [`docs/LLM_PROVIDER.md`](docs/LLM_PROVIDER.md), policy rules in [`docs/POLICY_ENGINE.md`](docs/POLICY_ENGINE.md), and the graph runtime in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md). Local-only tenant-bound credentials are listed in `.env.example`.
+The simulator's authenticated business/scenario contracts are documented in [`docs/SIMULATOR_API.md`](docs/SIMULATOR_API.md). Agent capability, retry, idempotency, and audit contracts are documented in [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md), model configuration in [`docs/LLM_PROVIDER.md`](docs/LLM_PROVIDER.md), grounded knowledge ingestion/search in [`docs/RETRIEVAL.md`](docs/RETRIEVAL.md), policy rules in [`docs/POLICY_ENGINE.md`](docs/POLICY_ENGINE.md), and the graph runtime in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md). Local-only tenant-bound credentials are listed in `.env.example`.
 
 Stop the stack with:
 
@@ -89,4 +89,4 @@ Both Python services validate required configuration at startup. `DATABASE_URL` 
 
 `LLM_PROVIDER=scripted` is the safe default and requires no API key. To use OpenAI, set `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `LLM_MODEL`, and current input/output price rates in `.env`, then rebuild the API. Model calls use bounded retries and strict Pydantic outputs; no mutation tools are sent to investigator agents. See `docs/LLM_PROVIDER.md` for all settings and the opt-in live test.
 
-Runtime data access uses the restricted `resolveai_app` PostgreSQL role. Migration and seed commands use the database-owner connection separately. The operations routes use local-only synthetic bearer tokens and are not a production identity design.
+Runtime data access uses the restricted `resolveai_app` PostgreSQL role. The PostgreSQL Compose image includes pgvector for hybrid knowledge retrieval; `make seed` loads all five knowledge categories for both synthetic tenants. Migration and seed commands use the database-owner connection separately. The operations routes use local-only synthetic bearer tokens and are not a production identity design.

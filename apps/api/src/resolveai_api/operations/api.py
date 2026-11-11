@@ -5,6 +5,13 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
+from resolveai_api.retrieval.schemas import (
+    DocumentIngest,
+    IngestedDocument,
+    RetrievalQuery,
+    RetrievalResponse,
+)
+
 from .auth import DemoContext
 from .schemas import (
     ApprovalDecisionRequest,
@@ -18,6 +25,29 @@ from .schemas import (
 )
 
 router = APIRouter(prefix="/operations", tags=["operations-console"])
+
+
+@router.post(
+    "/knowledge/documents",
+    response_model=IngestedDocument,
+    status_code=status.HTTP_201_CREATED,
+)
+async def ingest_knowledge(
+    body: DocumentIngest, request: Request, context: DemoContext
+) -> IngestedDocument:
+    try:
+        return await request.app.state.knowledge.ingest(context, body)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post("/knowledge/search", response_model=RetrievalResponse)
+async def search_knowledge(
+    body: RetrievalQuery, request: Request, context: DemoContext
+) -> RetrievalResponse:
+    return await request.app.state.knowledge.retrieve(context, body)
 
 
 @router.get("/approvals", response_model=list[ApprovalView])

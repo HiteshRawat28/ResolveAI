@@ -37,6 +37,7 @@ Run real repositories and application services against the canonical test databa
 - API authentication context, validation, and error mapping.
 - agent-tool capability discovery, invocation authorization, safe error classification, and audit output.
 - PostgreSQL checkpoint recovery, pause/resume controls, and a process-loss boundary after mutation.
+- tenant-scoped knowledge ingestion, effective-date/version selection, PostgreSQL full-text plus pgvector ranking, and persisted agent citations.
 
 Do not substitute an in-memory fake for behavior that depends on database constraints, locking, transaction isolation, or row security.
 
@@ -101,6 +102,8 @@ The implemented `payment_captured_order_missing` setup test starts the same scen
 ## Failure and Adversarial Testing
 
 Exercise malformed model output, prompt injection embedded in evidence, tool timeouts, transaction conflicts, worker/process interruption, duplicate approval submission, stale plans, unavailable dependencies, and audit-write failures. The system must fail closed for authorization and financial actions and route unresolved ambiguity to human review.
+
+Retrieval integration coverage uses the restricted PostgreSQL application role and two tenants. It verifies that row security and explicit predicates prevent cross-tenant results, effective dates select the correct immutable version, semantic-only and lexical matches participate in hybrid ranking, active policy conflicts are machine-readable, injected instructions remain labeled untrusted data, content-hash replay is idempotent, changed version content is rejected, and no-result queries return an honest empty response.
 
 The durable recovery integration test stops the first coordinator after the executor successfully creates an order and LangGraph commits the checkpoint, but before verification. A new coordinator resumes the same thread. The test inspects simulator records and immutable audit events to prove the order mutation occurred exactly once.
 

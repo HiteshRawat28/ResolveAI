@@ -40,6 +40,24 @@ const detail = {
   ],
   findings: [],
   root_causes: [],
+  sources: [
+    {
+      id: "source-use-1",
+      agent_run_id: "agent-run-1",
+      agent_role: "investigator",
+      source_id: "runbook/order-recovery",
+      version: 2,
+      category: "order_recovery_runbook",
+      title: "Captured payment order recovery",
+      excerpt: "Create exactly one order using a stable idempotency key.",
+      lexical_score: 0.8,
+      semantic_score: 0.7,
+      hybrid_score: 0.03,
+      retrieved_at: "2026-11-09T10:00:01Z",
+      trust_level: "untrusted_data",
+      instructions_allowed: false,
+    },
+  ],
   tool_executions: [
     {
       id: "execution-1",
@@ -112,6 +130,10 @@ test("renders the resolved incident operations workspace", async () => {
     screen.getByRole("heading", { name: "Agent workflow" }),
   ).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Evidence" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { name: "Grounding sources" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("runbook/order-recovery · v2")).toBeInTheDocument();
   expect(
     screen.getByRole("heading", { name: "Resolution plan" }),
   ).toBeInTheDocument();

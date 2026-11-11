@@ -387,6 +387,29 @@ Allow only active tenant users with `approver` or `admin` role to approve, rejec
 - Request-changes closes the current workflow and plan; automatic plan revision and resubmission are future product work.
 - Expiry is enforced on decision and execution paths. A scheduler that proactively marks untouched expired inbox records is not currently required.
 
+## ADR-019: Keep Grounded Hybrid Retrieval in Tenant-Scoped PostgreSQL
+
+- **Status:** Accepted
+- **Date:** 2026-11-11
+
+### Context
+
+Agents need current policies, recovery runbooks, service contracts, historical outcomes, and tenant rules without turning retrieved prose into authority. The platform already relies on PostgreSQL and needs strict tenant/effective-date filtering, inspectable citations, deterministic local tests, and no additional unexercised infrastructure.
+
+### Decision
+
+Store immutable source versions and bounded chunks in PostgreSQL. Enable pgvector alongside generated English `tsvector` columns, filter tenant/category/JSON metadata/effective windows before ranking, select the latest eligible version per source, and combine lexical and cosine ranks using reciprocal-rank fusion. Use a credential-free deterministic hash embedding for the current local baseline behind a narrow embedding protocol.
+
+Hash normalized document and chunk content with SHA-256. Replaying identical source/version content is idempotent; changed content under the same version is rejected. Persist the sources used by each agent run, including source/version, excerpt, and scores. Mark every retrieved item as untrusted data, prohibit instructions in the model envelope, and keep deterministic authorization, policy, approval, execution, and verification unchanged.
+
+### Consequences
+
+- Tenant row-level security, composite foreign keys, and explicit predicates protect both knowledge and citation rows.
+- PostgreSQL remains the only data dependency; Redis and an external vector store remain unjustified.
+- Deterministic embeddings make tests repeatable and credential-free but are not claimed to provide production-grade semantic quality. A future provider can replace them without changing the storage contract.
+- Conflicting active refund policies are surfaced as structured conflicts and must be resolved deterministically before action.
+- Retrieved prompt injection remains visible as evidence but has no executable or policy authority.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:

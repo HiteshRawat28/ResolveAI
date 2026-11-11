@@ -1,11 +1,14 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 from uuid import UUID, uuid4
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -20,7 +23,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from .enums import (
@@ -508,3 +511,112 @@ class InvariantViolation(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):
         DateTime(timezone=True), server_default=func.now()
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KnowledgeDocument(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):
+    __tablename__ = "knowledge_documents"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "source_id", "version"),
+        CheckConstraint("version > 0", name="version_positive"),
+        CheckConstraint(
+            "effective_to IS NULL OR effective_to > effective_from",
+            name="effective_window_valid",
+        ),
+        Index(
+            "ix_knowledge_documents_tenant_effective",
+            "tenant_id",
+            "category",
+            "effective_from",
+        ),
+    )
+
+    source_id: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(50))
+    title: Mapped[str] = mapped_column(String(300))
+    version: Mapped[int] = mapped_column(Integer)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    effective_from: Mapped[date] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    source_uri: Mapped[str | None] = mapped_column(String(500))
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        "metadata", JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+
+
+class KnowledgeChunk(Base, IdentityMixin, TenantOwnedMixin):
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "document_id", "chunk_index"),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["knowledge_documents.tenant_id", "knowledge_documents.id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_knowledge_chunks_search", "search_vector", postgresql_using="gin"),
+        Index(
+            "ix_knowledge_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    document_id: Mapped[UUID]
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    search_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english', coalesce(content, ''))", persisted=True),
+    )
+    embedding: Mapped[list[float]] = mapped_column(VECTOR(96))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentSourceUse(Base, IdentityMixin, TenantOwnedMixin):
+    __tablename__ = "agent_source_uses"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "agent_run_id", "chunk_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "incident_id"],
+            ["incidents.tenant_id", "incidents.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "agent_run_id"],
+            ["agent_runs.tenant_id", "agent_runs.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["knowledge_documents.tenant_id", "knowledge_documents.id"],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "chunk_id"],
+            ["knowledge_chunks.tenant_id", "knowledge_chunks.id"],
+            ondelete="RESTRICT",
+        ),
+        Index("ix_agent_source_uses_tenant_incident", "tenant_id", "incident_id"),
+    )
+
+    incident_id: Mapped[UUID]
+    agent_run_id: Mapped[UUID]
+    document_id: Mapped[UUID]
+    chunk_id: Mapped[UUID]
+    source_id: Mapped[str] = mapped_column(String(200))
+    document_version: Mapped[int] = mapped_column(Integer)
+    category: Mapped[str] = mapped_column(String(50))
+    title: Mapped[str] = mapped_column(String(300))
+    excerpt: Mapped[str] = mapped_column(Text)
+    lexical_score: Mapped[Decimal] = mapped_column(Numeric(12, 8))
+    semantic_score: Mapped[Decimal] = mapped_column(Numeric(12, 8))
+    hybrid_score: Mapped[Decimal] = mapped_column(Numeric(12, 8))
+    retrieved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
