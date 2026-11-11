@@ -2,7 +2,7 @@
 
 ## Status
 
-The deployment scaffold, core multi-tenant persistence, deterministic simulator and first seeded scenario, typed control-plane agent tools, deterministic policy/invariant engine, provider-neutral LangGraph workflow, PostgreSQL workflow checkpointing, risk-based human approval, grounded hybrid retrieval, local operations API, authenticated SSE projections, and operations console are implemented and verified. Production identity and the remaining core scenarios remain planned.
+The deployment scaffold, core multi-tenant persistence, deterministic simulator and first seeded scenario, 22-definition evaluation catalog and reproducible four-system benchmark, typed control-plane agent tools, deterministic policy/invariant engine, provider-neutral LangGraph workflow, PostgreSQL workflow checkpointing, risk-based human approval, grounded hybrid retrieval, local operations API, authenticated SSE projections, and operations console are implemented and verified. Production identity and the remaining authoritative core scenarios remain planned.
 
 ## Architectural Shape
 
@@ -41,6 +41,8 @@ The simulator keeps its authoritative records in separate `simulated_*` tables. 
 Scenario YAML is immutable input, not executable code. The catalog validates it into Pydantic models and the scenario service translates supported authoritative triggering events into typed domain-service calls. The fault engine maps every seeded fault decision to a typed effect contract; operation adapters decide how that contract surrounds an owned domain call. Runs persist the definition snapshot, seed, concrete fault plan and fingerprint so later catalog changes cannot rewrite history. Reset is constrained to resources carrying the run identifier and delegates deletion to the owning module rather than exposing arbitrary state mutation.
 
 The packaged catalog contains 22 schema-validated evaluation scenarios across 14 families and easy, medium, and hard difficulty. Definitions explicitly declare `authoritative` or `declarative` execution. Authoritative mode is restricted to implemented trigger adapters; declarative mode persists a tenant-scoped initial-state snapshot, deterministic trigger effects, and evaluation target without fabricating unsupported domain mutations. Runtime selection is based on the typed mode and operation, never a scenario ID, and prompts contain no scenario-specific branches. `docs/SCENARIO_CATALOG.md` lists the matrix and validation contract.
+
+The evaluation harness consumes the same immutable definitions through a target-withholding boundary: system subjects see initial facts, family, difficulty, seeded active faults, and approval need, while the grader alone sees expected state, required/forbidden actions, invariants, and limits. Four pluggable reference subjects exercise rules-only, single-agent, multi-agent, and multi-agent-plus-verifier capability profiles. The contract environment is explicitly labeled and must not be confused with authoritative simulator execution. Deterministic grading owns correctness; an optional structured model judge can score explanation quality only. JSON/CSV reports include dataset and fault-plan fingerprints, raw metrics, and aggregate regression data.
 
 ## Agent Roles and Trust Boundaries
 

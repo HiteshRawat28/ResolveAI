@@ -3,7 +3,7 @@ PY_RUN := $(COMPOSE) run --build --rm --no-deps --user $(shell id -u):$(shell id
 WEB_RUN := $(COMPOSE) run --build --rm --no-deps web
 WEB_FORMAT := $(COMPOSE) run --build --rm --no-deps -v $(CURDIR)/apps/web:/source web ./node_modules/.bin/prettier
 
-.PHONY: build up down logs ps smoke migrate seed lint format format-check test web-build e2e verify
+.PHONY: build up down logs ps smoke migrate seed lint format format-check test web-build e2e verify eval-smoke eval-full
 
 build:
 	$(COMPOSE) build
@@ -56,3 +56,11 @@ e2e: seed up
 	$(COMPOSE) run --build --rm e2e
 
 verify: lint format-check test web-build
+
+eval-smoke:
+	$(PY_RUN) python -m resolveai_api.evaluation.cli run --smoke --runs 1 --seed 20261111 \
+		--json artifacts/evaluation/smoke.json --csv artifacts/evaluation/smoke.csv
+
+eval-full:
+	$(PY_RUN) python -m resolveai_api.evaluation.cli run --runs 3 --seed 20261111 \
+		--json artifacts/evaluation/full.json --csv artifacts/evaluation/full.csv

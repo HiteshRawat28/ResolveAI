@@ -103,6 +103,8 @@ The implemented `payment_captured_order_missing` setup test starts the same scen
 
 The catalog integration matrix additionally starts and inspects all 22 scenarios through the authenticated simulator API against PostgreSQL. Each persisted definition, seeded plan, and fingerprint must equal an independently derived value. Declarative scenarios must expose their exact initial state and evaluation target while creating no unsupported payment resource; the authoritative payment scenario must expose its committed payment identifier and trigger outcome.
 
+The credential-free evaluation smoke test runs three easy/hard representative scenarios across all four system subjects with two repetitions and proves seeds, fault fingerprints, actions, deterministic scores, and token counts repeat. The full-catalog test grades all 22 definitions across all four subjects. Separate tests prove that even a maximum explanation-judge score cannot override an incorrect state/action result, JSON round-trips through strict schemas, CSV has one row per run, and compatible reports produce no false regression.
+
 ## Failure and Adversarial Testing
 
 Exercise malformed model output, prompt injection embedded in evidence, tool timeouts, transaction conflicts, worker/process interruption, duplicate approval submission, stale plans, unavailable dependencies, and audit-write failures. The system must fail closed for authorization and financial actions and route unresolved ambiguity to human review.
@@ -135,4 +137,4 @@ Coverage percentage is a diagnostic, not the primary gate. Critical state transi
 
 ## Test Command Status
 
-`make test` applies the current Alembic migration, runs pytest against PostgreSQL, and runs frontend Vitest. `make verify` additionally runs Ruff, ESLint, formatting checks, TypeScript, and the Vite production build. `make e2e` seeds/starts the stack and runs the real browser scenario. Exact observed results are recorded in `BUILD_STATE.md`.
+`make test` applies the current Alembic migration, runs pytest against PostgreSQL, and runs frontend Vitest. `make verify` additionally runs Ruff, ESLint, formatting checks, TypeScript, and the Vite production build. `make e2e` seeds/starts the stack and runs the real browser scenario. `make eval-smoke` runs the CI-friendly benchmark; `make eval-full` runs 264 catalog evaluations. Exact observed results are recorded in `BUILD_STATE.md`.

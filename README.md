@@ -62,7 +62,7 @@ make e2e
 
 The integration suite deliberately clears fixture tables. `make e2e` runs migrations and seed data before starting its browser test, so no manual repair step is required. Its first run downloads the pinned Playwright browser image and requires container-registry access; subsequent runs use the local image cache.
 
-The simulator's authenticated business/scenario contracts are documented in [`docs/SIMULATOR_API.md`](docs/SIMULATOR_API.md), with the 22-case evaluation matrix in [`docs/SCENARIO_CATALOG.md`](docs/SCENARIO_CATALOG.md). Agent capability, retry, idempotency, and audit contracts are documented in [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md), model configuration in [`docs/LLM_PROVIDER.md`](docs/LLM_PROVIDER.md), grounded knowledge ingestion/search in [`docs/RETRIEVAL.md`](docs/RETRIEVAL.md), policy rules in [`docs/POLICY_ENGINE.md`](docs/POLICY_ENGINE.md), and the graph runtime in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md). Local-only tenant-bound credentials are listed in `.env.example`.
+The simulator's authenticated business/scenario contracts are documented in [`docs/SIMULATOR_API.md`](docs/SIMULATOR_API.md), with the 22-case evaluation matrix in [`docs/SCENARIO_CATALOG.md`](docs/SCENARIO_CATALOG.md) and reproducible benchmark commands in [`docs/EVALUATION.md`](docs/EVALUATION.md). Agent capability, retry, idempotency, and audit contracts are documented in [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md), model configuration in [`docs/LLM_PROVIDER.md`](docs/LLM_PROVIDER.md), grounded knowledge ingestion/search in [`docs/RETRIEVAL.md`](docs/RETRIEVAL.md), policy rules in [`docs/POLICY_ENGINE.md`](docs/POLICY_ENGINE.md), and the graph runtime in [`docs/ORCHESTRATION.md`](docs/ORCHESTRATION.md). Local-only tenant-bound credentials are listed in `.env.example`.
 
 Stop the stack with:
 
@@ -79,6 +79,8 @@ make test          # Python pytest plus frontend Vitest
 make web-build     # TypeScript and Vite production build
 make e2e           # seed/start stack and run the Playwright browser scenario
 make verify        # all checks above
+make eval-smoke    # deterministic three-scenario/four-system CI benchmark
+make eval-full     # all 22 scenarios, three seeded runs, JSON and CSV output
 ```
 
 See `docs/BUILD_STATE.md` for verified commands, known issues, and the exact next task.

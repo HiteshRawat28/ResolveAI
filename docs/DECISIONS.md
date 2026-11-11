@@ -432,6 +432,28 @@ Select behavior from execution mode and typed operation, never from scenario ID.
 - Scenario-specific prompt branches remain prohibited.
 - Declarative runs are durable and auditable but do not prove the expected final state was achieved; workflow support remains explicit in `BUILD_STATE.md`.
 
+## ADR-021: Withhold Evaluation Targets and Keep Model Judging Subjective
+
+- **Status:** Accepted
+- **Date:** 2026-11-11
+
+### Context
+
+Comparing orchestration designs requires repeatable seeds, inspectable metrics, and an honest distinction between authoritative simulator execution and the declarative contracts that currently make up most of the catalog. Giving a subject expected state or action rules would leak the answer. Using a model to judge state correctness would also weaken the deterministic safety boundary and make CI credential-dependent.
+
+### Decision
+
+Define a pluggable evaluation-system protocol. Pass subjects only initial facts, scenario family/difficulty, triggering event, seeded active faults, and approval need. Keep expected state, required/forbidden actions, invariants, and limits private to a deterministic grader. Package four capability-based, credential-free reference subjects and label their environment `deterministic_contract_state` until a scenario has an authoritative adapter.
+
+Derive each run seed from the base seed, scenario, repetition, and system; record fault and dataset fingerprints. Emit strict JSON plus flat CSV and compare only compatible dataset/system sets. Gate regressions on deterministic quality rates by default. Allow a structured provider-backed judge to score explanation clarity only; its score can never affect resolution success or any state/action/invariant grade.
+
+### Consequences
+
+- Normal benchmarks and CI require no model key and can reproduce decisions and fault plans.
+- Reports remain honest about contract simulation versus authoritative state execution.
+- Latency, tokens, and cost are captured but are not default correctness regression gates.
+- Future authoritative adapters can implement the same subject protocol without changing report schemas or grading ownership.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:

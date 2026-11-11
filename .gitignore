@@ -14,3 +14,4 @@ apps/web/node_modules/
 apps/web/playwright-report/
 apps/web/test-results/
 *.tsbuildinfo
+artifacts/evaluation/

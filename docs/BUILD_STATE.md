@@ -32,10 +32,13 @@ Last updated: 2026-11-11
 - Added a strict versioned scenario contract with explicit family, difficulty, execution mode, initial/expected state, required/forbidden actions, business invariants, approval requirements, and cost/latency/tool-call limits.
 - Added 22 deterministic YAML scenarios covering all 14 requested incident families with 7 easy, 7 medium, and 8 hard variants. Scenario behavior is selected by declared execution mode and trigger operation, never by scenario-ID-specific code or prompt tuning.
 - Added catalog-wide schema/determinism tests plus authenticated PostgreSQL integration coverage that loads, starts, and inspects every scenario. The existing payment-captured/order-missing case remains authoritative; the other catalog entries are honest declarative evaluation fixtures pending their domain adapters and workflows.
+- Implemented a reproducible evaluation runner with pluggable rules-only, single-agent, multi-agent, and multi-agent-plus-independent-verifier subjects. Subjects cannot see expected state, action rules, invariants, or limits.
+- Added deterministic grading for final state, root-cause family, required/forbidden actions, invariants, escalation, fault recovery, and execution limits, plus latency/tool/token/cost capture, seeded run/fault fingerprints, strict JSON and flat CSV, atomic output, and compatible-dataset regression comparison.
+- Added a versioned optional OpenAI explanation judge that cannot affect deterministic scores, CI-friendly three-scenario smoke and 22-scenario full benchmark targets, four evaluator tests, and `docs/EVALUATION.md`.
 
 ## Current Repository State
 
-- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, grounded hybrid retrieval, and 22-definition deterministic scenario evaluation catalog are **Implemented** and **Verified**. The broader authoritative multi-scenario release remains **Planned**.
+- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, grounded hybrid retrieval, 22-definition scenario catalog, and reproducible four-system evaluation runner are **Implemented** and **Verified**. The broader authoritative multi-scenario release remains **Planned**.
 - Database head: `9d72e4a6c1f8`, adding pgvector-backed versioned knowledge chunks and persisted agent source citations. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor/role identities; the default console identity is the seeded Alpha approver. This is not production authentication.
@@ -46,7 +49,8 @@ Last updated: 2026-11-11
 - Model runtime: `LLM_PROVIDER=scripted` by default; `openai` is opt-in and requires `OPENAI_API_KEY`. Provider pricing rates default to zero and must be configured for meaningful cost estimates.
 - Retrieval runtime: PostgreSQL stores generated English search vectors and 96-dimensional local deterministic embeddings. All filters are tenant/effective-date scoped, and every model-facing result is marked untrusted data with instructions forbidden.
 - Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
-- Task sequencing: the scenario-catalog request intentionally broadened the planned scenario set. The catalog is now complete, and the authoritative duplicate-webhook vertical slice remains the exact next task.
+- Evaluation runtime: packaged subjects are credential-free capability baselines over the `deterministic_contract_state` environment. JSON/CSV reports explicitly distinguish this from authoritative simulator state; only explanation quality may use the opt-in model judge.
+- Task sequencing: the evaluation-runner request intentionally superseded the recorded duplicate-webhook next task. The benchmark harness is complete, and the authoritative duplicate-webhook vertical slice is restored below as the exact next task.
 
 ## Current Commands
 
@@ -69,6 +73,8 @@ make test
 make web-build
 make verify
 make e2e
+make eval-smoke
+make eval-full
 
 # Optional live provider compatibility test (not part of normal gates)
 RUN_LIVE_MODEL_TESTS=1 OPENAI_API_KEY=... \
@@ -267,6 +273,41 @@ make e2e
 # Playwright Chromium: 1 passed in 2.7s through the real Compose stack.
 ```
 
+Evaluation-runner verification executed on 2026-11-11:
+
+```bash
+make eval-smoke
+# 12 evaluations: 3 representative scenarios x 4 system subjects. JSON and CSV
+# were written with stable dataset/fault fingerprints and no model credentials.
+
+make eval-full
+# 264 evaluations: all 22 scenarios x 4 systems x 3 seeded runs. Aggregate
+# resolution rates were rules-only 18.18%, single-agent 31.82%, multi-agent
+# 59.09%, and multi-agent-with-verifier 100% in the contract environment.
+
+docker compose -f infra/docker-compose.yml run --rm --no-deps \
+  --user "$(id -u):$(id -g)" -v "$PWD:/workspace" migration \
+  python -m resolveai_api.evaluation.cli compare \
+  artifacts/evaluation/full.json artifacts/evaluation/full.json
+# Compatible dataset/system set; 32 quality deltas checked and zero regressions.
+
+make verify
+# Ruff, ESLint, Ruff format (137 files), and Prettier passed.
+# Pytest: 53 passed, 1 skipped in 8.26s; the skipped test was the opt-in live
+# OpenAI compatibility test. Vitest: 4 passed in 2 files.
+# TypeScript checking and Vite production build passed (38 modules transformed).
+
+make e2e
+# Playwright Chromium: 1 passed in 2.5s through the real Compose stack.
+
+docker compose -f infra/docker-compose.yml run --rm --no-deps \
+  --user "$(id -u):$(id -g)" \
+  -e PYTHONPATH=/workspace/apps/api/src:/workspace/apps/simulator/src:/workspace/packages/common/src \
+  -v "$PWD:/workspace" migration pytest tests/test_evaluation_runner.py
+# Final evaluator revalidation: 4 passed in 0.64s, including explicit independent-
+# verifier reporting, incompatible-seed rejection, and detected quality regression.
+```
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
@@ -276,6 +317,7 @@ make e2e
 - SSE clients receive current projections but do not yet implement resumable event IDs; reconnect falls back to a fresh detail read.
 - Scenario-launch correlation is durable and idempotent for normal replay, but simultaneous first submissions with the same new key are not covered by a dedicated concurrency test.
 - The 21 newly added non-baseline scenarios are declarative evaluation fixtures: they validate contracts, seeded fault plans, and evaluation targets but do not yet materialize every domain state or run end-to-end workflows. Prompts and the deterministic action compiler still support only payment-captured/order-missing; future support must remain family/capability-driven rather than tuned to scenario IDs.
+- Evaluation outcomes for those 21 scenarios use the explicitly labeled contract-state environment, not authoritative simulator records. The packaged baselines are deterministic capability references; authoritative workflow adapters must replace them scenario by scenario before benchmark rates can support product-performance claims.
 - OpenAI compatibility is covered by mocked HTTP tests. The opt-in live-model test was not executed because no API key was supplied.
 - Estimated model cost is only as accurate as the deployment-provided input/output rates; defaults are deliberately zero.
 - The deterministic local embedding is a repeatable credential-free baseline, not a production-quality semantic embedding model. Recall/quality evaluation and a production embedding provider remain future work.
