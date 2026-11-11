@@ -15,3 +15,4 @@ apps/web/playwright-report/
 apps/web/test-results/
 *.tsbuildinfo
 artifacts/evaluation/
+artifacts/chaos/

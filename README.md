@@ -51,7 +51,7 @@ make seed
 make smoke
 ```
 
-Then open <http://localhost:5173>, keep seed `7319`, choose **Launch scenario**, review the pending plan, and choose **Approve plan**. No mutation occurs while approval is pending. A successful resumed run ends at `resolved` and displays one captured payment, one active order, one sent notification, four passing verification checks, and zero invariant violations.
+Then open <http://localhost:5173>, keep seed `7319`, choose **Launch scenario**, review the pending plan, and choose **Approve plan**. No mutation occurs while approval is pending. A successful resumed run ends at `resolved` and displays one captured payment, one active order, one sent notification, five passing verification checks, and zero invariant violations. The fifth check proves no invariant was violated during execution, even if a later state could appear repaired.
 
 Run all deterministic checks, then reseed and run the browser flow:
 
@@ -81,6 +81,7 @@ make e2e           # seed/start stack and run the Playwright browser scenario
 make verify        # all checks above
 make eval-smoke    # deterministic three-scenario/four-system CI benchmark
 make eval-full     # all 22 scenarios, three seeded runs, JSON and CSV output
+make chaos-report  # execute 13 recovery/safety cases and regenerate the chaos report
 ```
 
 See `docs/BUILD_STATE.md` for verified commands, known issues, and the exact next task.

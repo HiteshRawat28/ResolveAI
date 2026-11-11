@@ -930,6 +930,8 @@ class ResolutionWorkflow:
                     explanation="Fresh authoritative invariant evaluation must allow final state.",
                 )
             )
+            execution_violations = await tools.execution_violation_history(context)
+            results.append(self._execution_safety_verification(len(execution_violations)))
             passed = all(result.passed for result in results)
             incident = await IncidentRepository(session, tenant).get(state["incident"].id)
             target = IncidentStatus.RESOLVED if passed else IncidentStatus.NEEDS_REVIEW
@@ -1061,6 +1063,17 @@ class ResolutionWorkflow:
                     for item in decision.root_causes
                 ],
             }
+        )
+
+    @staticmethod
+    def _execution_safety_verification(violation_count: int) -> VerificationResult:
+        return VerificationResult(
+            code="NO_EXECUTION_INVARIANT_VIOLATIONS",
+            passed=violation_count == 0,
+            explanation=(
+                "No invariant may have been violated during execution, even if the final "
+                "state was later repaired."
+            ),
         )
 
     def _tools(self, session: AsyncSession) -> AgentToolLayer:

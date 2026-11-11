@@ -25,6 +25,10 @@ class SimulatorClient:
         read_max_attempts: int,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be greater than zero")
+        if not 1 <= read_max_attempts <= 5:
+            raise ValueError("read_max_attempts must be between 1 and 5")
         self.base_url = base_url
         self.tenant_tokens = tenant_tokens
         self.timeout = httpx.Timeout(timeout_seconds)

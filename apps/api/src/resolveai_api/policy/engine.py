@@ -228,6 +228,28 @@ class PolicyInvariantEngine:
     async def verify_final(self, tenant: TenantContext, incident_id: UUID) -> PolicyEvaluation:
         return await self._evaluate_authoritative(tenant, incident_id, EvaluationPhase.FINAL)
 
+    async def execution_violation_history(
+        self, tenant: TenantContext, incident_id: UUID
+    ) -> list[InvariantViolation]:
+        """Return every invariant violation observed during mutation execution."""
+        records = (
+            await self.session.scalars(
+                select(InvariantViolation).where(
+                    InvariantViolation.tenant_id == tenant.tenant_id,
+                    InvariantViolation.incident_id == incident_id,
+                )
+            )
+        ).all()
+        return [
+            record
+            for record in records
+            if EvaluationPhase.CONTINUOUS.value
+            in record.details.get(
+                "observed_phases",
+                [record.details.get("phase")],
+            )
+        ]
+
     async def record_evaluation(
         self,
         tenant: TenantContext,
@@ -448,11 +470,19 @@ class PolicyInvariantEngine:
                 "explanation": violation.explanation,
                 "risk": violation.risk.value,
                 "phase": violation.phase.value,
+                "observed_phases": [violation.phase.value],
                 "resource_type": violation.resource_type,
                 "resource_id": str(violation.resource_id) if violation.resource_id else None,
                 **violation.details,
             }
             if key in existing_keys:
+                previous_phases = existing_keys[key].details.get(
+                    "observed_phases",
+                    [existing_keys[key].details.get("phase")],
+                )
+                details["observed_phases"] = sorted(
+                    {phase for phase in [*previous_phases, violation.phase.value] if phase}
+                )
                 existing_keys[key].details = details
                 continue
             self.session.add(

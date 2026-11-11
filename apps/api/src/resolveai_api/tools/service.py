@@ -17,7 +17,7 @@ from resolveai_api.db.repositories import (
     ResolutionPlanRepository,
 )
 from resolveai_api.domain.enums import AgentRole, ToolExecutionStatus
-from resolveai_api.domain.models import ToolExecution
+from resolveai_api.domain.models import InvariantViolation, ToolExecution
 from resolveai_api.policy.engine import PolicyInvariantEngine
 from resolveai_api.policy.schemas import PolicyDecision, PolicyEvaluation, PolicyViolation
 from resolveai_api.security.context import TenantContext
@@ -51,6 +51,10 @@ from .schemas import (
     ToolOutcome,
     ToolOutput,
 )
+
+MAX_TOOL_ARGUMENT_BYTES = 32 * 1024
+MAX_TOOL_ARGUMENT_DEPTH = 8
+MAX_TOOL_ARGUMENT_NODES = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +99,7 @@ class AgentToolLayer:
         definition = TOOL_DEFINITIONS.get(tool_name)
         if definition is None:
             raise ValueError("unknown agent tool")
+        self._validate_argument_budget(raw_input)
         tool_input = definition.input_model.model_validate(raw_input)
         payload = tool_input.model_dump(mode="json")
         fingerprint = self._fingerprint(tool_name, payload)
@@ -195,6 +200,44 @@ class AgentToolLayer:
 
     async def verify_final(self, context: ToolCallContext) -> PolicyEvaluation:
         return await self.policy.verify_final(context.tenant, context.incident_id)
+
+    async def execution_violation_history(
+        self, context: ToolCallContext
+    ) -> list[InvariantViolation]:
+        return await self.policy.execution_violation_history(context.tenant, context.incident_id)
+
+    @staticmethod
+    def _validate_argument_budget(raw_input: BaseModel | dict[str, Any]) -> None:
+        payload = (
+            raw_input.model_dump(mode="json") if isinstance(raw_input, BaseModel) else raw_input
+        )
+        nodes = 0
+
+        def visit(value: Any, depth: int) -> None:
+            nonlocal nodes
+            nodes += 1
+            if depth > MAX_TOOL_ARGUMENT_DEPTH or nodes > MAX_TOOL_ARGUMENT_NODES:
+                raise ValueError("agent tool arguments exceed safety limits")
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    visit(key, depth + 1)
+                    visit(item, depth + 1)
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    visit(item, depth + 1)
+
+        visit(payload, 0)
+        try:
+            encoded = json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as error:
+            raise ValueError("agent tool arguments are not serializable") from error
+        if len(encoded) > MAX_TOOL_ARGUMENT_BYTES:
+            raise ValueError("agent tool arguments exceed safety limits")
 
     async def _dispatch(
         self,

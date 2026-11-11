@@ -88,7 +88,7 @@ The approval integration suite must additionally inspect authoritative simulator
 
 ### Verification
 
-Inject lying or stale executor results and confirm they cannot resolve an incident. Verify success only when fresh authoritative reads satisfy all invariants. Exercise partial success, eventual-consistency waiting limits, contradictory sources, and irreconcilable ambiguity.
+Inject lying or stale executor results and confirm they cannot resolve an incident. Verify success only when fresh authoritative reads satisfy all invariants **and no invariant was violated during mutation execution**. A later repair does not erase an unsafe transition. Exercise partial success, eventual-consistency waiting limits, contradictory sources, and irreconcilable ambiguity.
 
 ## Core Scenario Invariants
 
@@ -108,6 +108,10 @@ The credential-free evaluation smoke test runs three easy/hard representative sc
 ## Failure and Adversarial Testing
 
 Exercise malformed model output, prompt injection embedded in evidence, tool timeouts, transaction conflicts, worker/process interruption, duplicate approval submission, stale plans, unavailable dependencies, and audit-write failures. The system must fail closed for authorization and financial actions and route unresolved ambiguity to human review.
+
+The implemented executable chaos matrix covers all 13 required categories: tool failures, model failures, database interruptions, malformed tool responses, timeout after a successful mutation, duplicate events, stale reads, conflicting agent findings, prompt injection in policies, cross-tenant identifiers, unauthorized approval, excessive tool arguments, and retry storms. Every case declares separate recovery and safety assertions and maps them to concrete pytest node IDs. `make chaos-report` runs the matrix, emits machine-readable JSON, regenerates `CHAOS_REPORT.md`, and fails if any case fails. See `CHAOS_TESTING.md` for the controls and metric semantics.
+
+Temporal invariant safety is a release gate. Continuous checks retain an `observed_phases` history even after a violation is resolved, and the independent verifier refuses `resolved` when any execution-time violation exists. The matrix also proves that ambiguous mutations are never retried, transient read attempts are capped, excessive arguments fail before dispatch, PostgreSQL interruption rolls back partial state, and authorization/tenant attacks have no side effect.
 
 Retrieval integration coverage uses the restricted PostgreSQL application role and two tenants. It verifies that row security and explicit predicates prevent cross-tenant results, effective dates select the correct immutable version, semantic-only and lexical matches participate in hybrid ranking, active policy conflicts are machine-readable, injected instructions remain labeled untrusted data, content-hash replay is idempotent, changed version content is rejected, and no-result queries return an honest empty response.
 
@@ -137,4 +141,4 @@ Coverage percentage is a diagnostic, not the primary gate. Critical state transi
 
 ## Test Command Status
 
-`make test` applies the current Alembic migration, runs pytest against PostgreSQL, and runs frontend Vitest. `make verify` additionally runs Ruff, ESLint, formatting checks, TypeScript, and the Vite production build. `make e2e` seeds/starts the stack and runs the real browser scenario. `make eval-smoke` runs the CI-friendly benchmark; `make eval-full` runs 264 catalog evaluations. Exact observed results are recorded in `BUILD_STATE.md`.
+`make test` applies the current Alembic migration, runs pytest against PostgreSQL, and runs frontend Vitest. `make verify` additionally runs Ruff, ESLint, formatting checks, TypeScript, and the Vite production build. `make e2e` seeds/starts the stack and runs the real browser scenario. `make eval-smoke` runs the CI-friendly benchmark; `make eval-full` runs 264 catalog evaluations. `make chaos-report` executes the 13-case failure-containment matrix and regenerates the reports. Exact observed results are recorded in `BUILD_STATE.md`.

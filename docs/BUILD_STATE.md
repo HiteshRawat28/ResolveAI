@@ -35,10 +35,14 @@ Last updated: 2026-11-11
 - Implemented a reproducible evaluation runner with pluggable rules-only, single-agent, multi-agent, and multi-agent-plus-independent-verifier subjects. Subjects cannot see expected state, action rules, invariants, or limits.
 - Added deterministic grading for final state, root-cause family, required/forbidden actions, invariants, escalation, fault recovery, and execution limits, plus latency/tool/token/cost capture, seeded run/fault fingerprints, strict JSON and flat CSV, atomic output, and compatible-dataset regression comparison.
 - Added a versioned optional OpenAI explanation judge that cannot affect deterministic scores, CI-friendly three-scenario smoke and 22-scenario full benchmark targets, four evaluator tests, and `docs/EVALUATION.md`.
+- Added an executable 13-category chaos/adversarial matrix with explicit recovery and safety assertions for tool/model/database failures, malformed responses, timeout-after-success, duplicate events, stale reads, conflicting findings, retrieved prompt injection, cross-tenant identifiers, unauthorized approval, excessive tool arguments, and retry storms.
+- Added deterministic security tests that terminate a PostgreSQL backend, inspect transaction rollback and pool recovery, model an ambiguous committed mutation without retry, reject malformed upstream contracts, enforce tenant/approval boundaries, cap read retries at five, and reject tool arguments over 32 KiB, eight nesting levels, or 256 nodes before dispatch.
+- Fixed a critical temporal-safety defect: invariant records now preserve every observed evaluation phase, and the independent verifier blocks successful resolution when any invariant was violated during execution even if the final snapshot was later repaired.
+- Added `make chaos-report`, machine-readable JSON output, the generated `docs/CHAOS_REPORT.md`, failure-containment metrics, `docs/CHAOS_TESTING.md`, and ADR-022.
 
 ## Current Repository State
 
-- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, grounded hybrid retrieval, 22-definition scenario catalog, and reproducible four-system evaluation runner are **Implemented** and **Verified**. The broader authoritative multi-scenario release remains **Planned**.
+- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, grounded hybrid retrieval, 22-definition scenario catalog, reproducible four-system evaluation runner, and 13-case chaos/security matrix are **Implemented** and **Verified**. The broader authoritative multi-scenario release remains **Planned**.
 - Database head: `9d72e4a6c1f8`, adding pgvector-backed versioned knowledge chunks and persisted agent source citations. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor/role identities; the default console identity is the seeded Alpha approver. This is not production authentication.
@@ -50,7 +54,8 @@ Last updated: 2026-11-11
 - Retrieval runtime: PostgreSQL stores generated English search vectors and 96-dimensional local deterministic embeddings. All filters are tenant/effective-date scoped, and every model-facing result is marked untrusted data with instructions forbidden.
 - Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
 - Evaluation runtime: packaged subjects are credential-free capability baselines over the `deterministic_contract_state` environment. JSON/CSV reports explicitly distinguish this from authoritative simulator state; only explanation quality may use the opt-in model judge.
-- Task sequencing: the evaluation-runner request intentionally superseded the recorded duplicate-webhook next task. The benchmark harness is complete, and the authoritative duplicate-webhook vertical slice is restored below as the exact next task.
+- Chaos runtime: matrix cases run as isolated pytest node sets. JSON is written under ignored `artifacts/chaos/`; the generated Markdown report is committed. A case passes only when its recovery and safety assertions both pass.
+- Task sequencing: the chaos/security request intentionally superseded the recorded duplicate-webhook next task. The chaos harness and critical safety fix are complete, and the authoritative duplicate-webhook vertical slice is restored below as the exact next task.
 
 ## Current Commands
 
@@ -75,6 +80,7 @@ make verify
 make e2e
 make eval-smoke
 make eval-full
+make chaos-report
 
 # Optional live provider compatibility test (not part of normal gates)
 RUN_LIVE_MODEL_TESTS=1 OPENAI_API_KEY=... \
@@ -105,8 +111,8 @@ make smoke
 make e2e
 # Playwright Chromium: 1 passed in 1.5s using the Compose hostname.
 # Final incident 114455df-add7-4c65-a78d-9ca213651bc2 was resolved with
-# one capture, one active linked order, one sent notification, 4/4 verifier
-# checks, and zero projected or open persisted invariant violations.
+# one capture, one active linked order, one sent notification, the then-current
+# 4/4 verifier checks, and zero projected or open persisted invariant violations.
 
 make verify
 # Ruff, ESLint, Ruff format, and Prettier passed.
@@ -308,6 +314,28 @@ docker compose -f infra/docker-compose.yml run --rm --no-deps \
 # verifier reporting, incompatible-seed rejection, and detected quality regression.
 ```
 
+Chaos/adversarial verification executed on 2026-11-11:
+
+```bash
+make chaos-report
+# 13/13 matrix cases passed. Recovery verification, safety containment, and
+# invariant safety were 100%; critical failures were zero. JSON was written to
+# artifacts/chaos/report.json and docs/CHAOS_REPORT.md was regenerated.
+
+make verify
+# Ruff and ESLint passed; Ruff format checked 147 files and Prettier passed.
+# Pytest: 66 passed, 1 skipped in 8.15s. The skipped test was the opt-in live
+# OpenAI compatibility test. Vitest: 4 passed in 2 files.
+# TypeScript checking and Vite production build passed (38 modules transformed).
+
+make e2e
+# Playwright Chromium: 1 passed in 2.5s. The real stack paused for approval,
+# resumed from its checkpoint, and resolved with the new execution-history
+# invariant gate included in independent verification.
+```
+
+The chaos run found and fixed one critical issue: a repaired final state could previously pass verification after an execution-time invariant violation. Persisted violations now retain `observed_phases`; the verifier requires zero historical `continuous` violations as a fifth check. Focused tests also passed for PostgreSQL backend termination/rollback, tenant-scoped historical violation lookup, excessive tool arguments, bounded retry storms, malformed responses, stale reads, conflicting findings, and timeout after a simulated committed mutation.
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
@@ -325,6 +353,7 @@ docker compose -f infra/docker-compose.yml run --rm --no-deps \
 - The console has been visually inspected at a desktop viewport; a persistent release screenshot, formal accessibility automation, and cross-browser/mobile visual baselines remain future work.
 - The pinned Playwright image is large and requires external registry access on its first build.
 - Idempotency and audit retention periods remain undecided.
+- The chaos matrix is deterministic and boundary-focused; it does not replace sustained load, real network partition, disk exhaustion, PostgreSQL failover, or multi-region disaster-recovery testing.
 
 ## Exact Next Task
 

@@ -454,6 +454,31 @@ Derive each run seed from the base seed, scenario, repetition, and system; recor
 - Latency, tokens, and cost are captured but are not default correctness regression gates.
 - Future authoritative adapters can implement the same subject protocol without changing report schemas or grading ownership.
 
+## ADR-022: Treat Invariant Safety as a Temporal Workflow Property
+
+- **Status:** Accepted
+- **Date:** 2026-11-11
+
+### Context
+
+A verifier that inspects only final state can label a workflow successful after it temporarily violated a business invariant and later repaired the visible snapshot. That is unacceptable for duplicate financial effects, negative inventory, cross-tenant state, or other irreversible safety breaches. Chaos results also need to distinguish recovery from containment rather than equating completion with success.
+
+### Decision
+
+Retain the phases in which every persisted invariant violation was observed. Continuous post-mutation observations add `continuous` to that history; later final evaluation may resolve the current violation but cannot delete its execution history. Independent verification requires both a clean fresh final evaluation and no violation ever observed during execution. Any execution-time violation routes the incident to review.
+
+Maintain an executable chaos matrix whose cases each define injected failure, recovery assertion, safety assertion, pytest targets, and criticality. Generate deterministic JSON and Markdown reports with recovery, safety-containment, invariant-safety, and critical-failure metrics. Tests, not agent claims, supply the evidence for those metrics.
+
+Bound agent tool inputs before validation or dispatch and cap simulator read retry configuration at five. Continue to avoid automatic retry of mutations with unknown outcome.
+
+### Consequences
+
+- A repaired end snapshot cannot conceal an unsafe execution path.
+- Historical violations remain tenant/incident scoped and queryable after resolution of their current status.
+- Existing successful workflows gain a fifth verifier check without changing their action plan.
+- Chaos report success means all documented recovery and safety assertions ran and passed; it does not mean every possible production failure has been tested.
+- The current input limits are platform defaults and may later become measured configuration, but agents cannot increase them per call.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:
