@@ -4,7 +4,6 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from resolveai_api.domain.enums import UserRole
 from resolveai_api.security.context import TenantContext
 
 bearer = HTTPBearer(auto_error=False)
@@ -32,7 +31,7 @@ async def demo_tenant_context(
     return TenantContext(
         tenant_id=match.tenant_id,
         actor_id=match.actor_id,
-        role=UserRole.OPERATOR,
+        role=match.role,
     )
 
 

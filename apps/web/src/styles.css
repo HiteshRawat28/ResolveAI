@@ -426,6 +426,124 @@ ol {
   display: flex;
   gap: 0.5rem;
 }
+
+.approval-inbox {
+  border-top: 1px solid var(--border);
+  padding: 1rem;
+}
+.approval-inbox header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.approval-inbox h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.approval-inbox ul {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.approval-inbox button {
+  width: 100%;
+  display: grid;
+  gap: 0.25rem;
+  text-align: left;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  color: inherit;
+  border-radius: 0.65rem;
+}
+.approval-inbox small {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.approval-review {
+  border-color: rgba(245, 184, 74, 0.35);
+}
+.approval-review__grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 1.5rem;
+}
+.risk-list,
+.approval-history {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.risk-list li {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.7rem;
+  border-left: 2px solid #f5b84a;
+  background: rgba(245, 184, 74, 0.06);
+}
+.risk-list small,
+.approval-history small {
+  color: var(--muted);
+}
+.approval-meta {
+  display: grid;
+  gap: 0.5rem;
+}
+.approval-meta div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.approval-meta dt {
+  color: var(--muted);
+}
+.approval-meta dd {
+  margin: 0;
+  font-family: ui-monospace, monospace;
+}
+.approval-decision {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+.approval-decision textarea {
+  min-height: 5rem;
+  resize: vertical;
+  background: #0b111b;
+  border: 1px solid var(--border);
+  color: inherit;
+  border-radius: 0.6rem;
+  padding: 0.75rem;
+}
+.approval-decision > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.approve-button {
+  background: #35c98a;
+  color: #06140e;
+}
+.approval-history {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  margin-top: 1rem;
+}
+.approval-history li {
+  display: grid;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+@media (max-width: 800px) {
+  .approval-review__grid {
+    grid-template-columns: 1fr;
+  }
+}
 .recovery-actions button {
   padding: 0.48rem 0.72rem;
   border: 1px solid #36526a;
@@ -549,6 +667,64 @@ ol {
 }
 .workflow-panel {
   margin-bottom: 1rem;
+}
+.workflow-visualization {
+  display: grid;
+  gap: 0.75rem;
+}
+.workflow-status-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workflow-status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.1rem 0.45rem;
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #26374a;
+  border-radius: 0.5rem;
+  background: #0c1622;
+}
+.workflow-status > span {
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-top: 0.22rem;
+  border-radius: 50%;
+  background: #607187;
+}
+.workflow-status strong {
+  overflow: hidden;
+  color: #d7e1eb;
+  font-size: 0.62rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workflow-status small {
+  grid-column: 2;
+  color: #71849a;
+  font-size: 0.5rem;
+  text-transform: uppercase;
+}
+.workflow-status--completed {
+  border-color: rgb(67 203 148 / 30%);
+  background: #0e1c1a;
+}
+.workflow-status--completed > span {
+  background: #5ce1a5;
+}
+.workflow-status--running,
+.workflow-status--active {
+  border-color: #3b9ac1;
+  background: #102634;
+}
+.workflow-status--running > span,
+.workflow-status--active > span {
+  background: #55d2ff;
 }
 .workflow-canvas {
   height: 25rem;
@@ -1002,6 +1178,9 @@ ol {
   }
   .workflow-canvas {
     height: 22rem;
+  }
+  .workflow-status-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

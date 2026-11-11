@@ -31,6 +31,24 @@ export interface IncidentDetail {
   before_state: Record<string, unknown>;
   after_state: Record<string, unknown>;
   workflow_recovery: WorkflowRecovery | null;
+  approval: Approval | null;
+}
+
+export interface Approval {
+  id: string;
+  incident_id: string;
+  incident_title: string;
+  resolution_plan_id: string;
+  plan_version: number;
+  plan_hash: string;
+  status: string;
+  risk_reasons: Array<Record<string, unknown>>;
+  actions: Array<Record<string, unknown>>;
+  verification_criteria: Array<Record<string, unknown>>;
+  requested_at: string;
+  expires_at: string | null;
+  decided_at: string | null;
+  history: Array<Record<string, unknown>>;
 }
 
 export interface WorkflowRecovery {

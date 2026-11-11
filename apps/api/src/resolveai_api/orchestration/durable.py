@@ -42,6 +42,7 @@ class DurableWorkflowCoordinator:
         self.workflow = workflow
         self.database_url = database_url
         self.timeout_seconds = timeout_seconds
+        self.workflow_timeout = timedelta(seconds=timeout_seconds)
         self.max_attempts = max_attempts
         self.lease_seconds = lease_seconds
         self.worker_id = f"api-{uuid4()}"
@@ -117,6 +118,14 @@ class DurableWorkflowCoordinator:
         stop_after_node: str | None = None,
         force_takeover: bool = False,
     ) -> None:
+        stored = await self.get_by_id(context, run_id)
+        if stored is None:
+            return
+        context = TenantContext(
+            tenant_id=context.tenant_id,
+            actor_id=stored.actor_id,
+            role=stored.actor_role,
+        )
         active_key = (context.tenant_id, run_id)
         if active_key in self._active_runs:
             return
@@ -196,6 +205,8 @@ class DurableWorkflowCoordinator:
                         next_nodes=list(snapshot.next),
                         checkpoint_id=checkpoint_id,
                     )
+                    if await self._pause_if_approval_pending(context, run_id):
+                        return
                     if stop_after_node and stop_after_node in newly_completed:
                         raise SimulatedWorkerTermination(stop_after_node)
                     if not snapshot.next:
@@ -359,6 +370,27 @@ class DurableWorkflowCoordinator:
             run.checkpoint_id = checkpoint_id
             run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=self.lease_seconds)
 
+    async def _pause_if_approval_pending(self, context: TenantContext, run_id: UUID) -> bool:
+        async with self.database.session(context) as session:
+            run = await session.scalar(
+                select(WorkflowRun)
+                .where(
+                    WorkflowRun.tenant_id == context.tenant_id,
+                    WorkflowRun.id == run_id,
+                )
+                .with_for_update()
+            )
+            if run is None:
+                return False
+            incident = await IncidentRepository(session, context).get(run.incident_id)
+            if incident is None or incident.status is not IncidentStatus.AWAITING_APPROVAL:
+                return False
+            run.status = WorkflowRunStatus.PAUSED
+            run.paused_at = datetime.now(UTC)
+            run.lease_owner = None
+            run.lease_expires_at = None
+            return True
+
     async def _request(
         self, context: TenantContext, incident_id: UUID, status: WorkflowRunStatus
     ) -> WorkflowRun:
@@ -380,6 +412,7 @@ class DurableWorkflowCoordinator:
             if status is WorkflowRunStatus.PENDING:
                 run.lease_owner = None
                 run.lease_expires_at = None
+                run.deadline_at = datetime.now(UTC) + self.workflow_timeout
             await self._event(
                 session,
                 context,

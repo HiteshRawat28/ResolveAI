@@ -17,6 +17,7 @@ TABLES = (
     "simulated_inventory_items",
     "tool_executions",
     "order_items",
+    "approval_audit_events",
     "approval_requests",
     "resolution_plans",
     "orders",

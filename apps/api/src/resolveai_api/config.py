@@ -5,12 +5,15 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from resolveai_common.config import ServiceSettings
 
+from resolveai_api.domain.enums import UserRole
+
 
 class DemoPrincipal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tenant_id: UUID
     actor_id: UUID
+    role: UserRole = UserRole.OPERATOR
 
 
 class ApiSettings(ServiceSettings):
@@ -21,6 +24,8 @@ class ApiSettings(ServiceSettings):
     simulator_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
     simulator_read_max_attempts: int = Field(default=3, ge=1, le=5)
     high_value_refund_threshold: Decimal = Field(default=Decimal("100.00"), ge=0)
+    plan_approval_confidence_threshold: float = Field(default=0.85, ge=0, le=1)
+    approval_expiry_seconds: int = Field(default=900, ge=30, le=86400)
     demo_api_tokens: dict[str, DemoPrincipal] = Field(default_factory=dict)
     llm_provider: Literal["scripted", "openai"] = "scripted"
     llm_model: str = Field(default="gpt-4.1-mini", min_length=1, max_length=200)

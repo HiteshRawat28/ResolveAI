@@ -45,9 +45,11 @@ services:
       WORKFLOW_TIMEOUT_SECONDS: ${WORKFLOW_TIMEOUT_SECONDS:-120}
       WORKFLOW_MAX_ATTEMPTS: ${WORKFLOW_MAX_ATTEMPTS:-3}
       WORKFLOW_LEASE_SECONDS: ${WORKFLOW_LEASE_SECONDS:-15}
+      PLAN_APPROVAL_CONFIDENCE_THRESHOLD: ${PLAN_APPROVAL_CONFIDENCE_THRESHOLD:-0.85}
+      APPROVAL_EXPIRY_SECONDS: ${APPROVAL_EXPIRY_SECONDS:-900}
       LANGGRAPH_STRICT_MSGPACK: "true"
       SIMULATOR_TENANT_TOKENS: '${API_SIMULATOR_TENANT_TOKENS:-{"00000000-0000-4000-8000-000000000001":"alpha-internal-token-local-only","00000000-0000-4000-8000-000000000002":"beta-internal-token-local-only"}}'
-      DEMO_API_TOKENS: '${API_DEMO_API_TOKENS:-{"alpha-operations-token-local-only":{"tenant_id":"00000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000001"},"beta-operations-token-local-only":{"tenant_id":"00000000-0000-4000-8000-000000000002","actor_id":"10000000-0000-4000-8000-000000000002"}}}'
+      DEMO_API_TOKENS: '${API_DEMO_API_TOKENS:-{"alpha-operations-token-local-only":{"tenant_id":"00000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000001","role":"operator"},"alpha-approver-token-local-only":{"tenant_id":"00000000-0000-4000-8000-000000000001","actor_id":"10000000-0000-4000-8000-000000000011","role":"approver"},"beta-operations-token-local-only":{"tenant_id":"00000000-0000-4000-8000-000000000002","actor_id":"10000000-0000-4000-8000-000000000002","role":"operator"}}}'
     command: ["uvicorn", "resolveai_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     ports:
       - "${API_PORT:-8000}:8000"
@@ -108,7 +110,7 @@ services:
     environment:
       API_PROXY_TARGET: http://api:8000
       SIMULATOR_PROXY_TARGET: http://simulator:8001
-      VITE_DEMO_API_TOKEN: ${VITE_DEMO_API_TOKEN:-alpha-operations-token-local-only}
+      VITE_DEMO_API_TOKEN: ${VITE_DEMO_API_TOKEN:-alpha-approver-token-local-only}
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
     ports:
       - "${WEB_PORT:-5173}:5173"

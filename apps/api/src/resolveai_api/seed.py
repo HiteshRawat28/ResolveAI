@@ -27,6 +27,8 @@ TENANT_ALPHA_ID = UUID("00000000-0000-4000-8000-000000000001")
 TENANT_BETA_ID = UUID("00000000-0000-4000-8000-000000000002")
 USER_ALPHA_ID = UUID("10000000-0000-4000-8000-000000000001")
 USER_BETA_ID = UUID("10000000-0000-4000-8000-000000000002")
+APPROVER_ALPHA_ID = UUID("10000000-0000-4000-8000-000000000011")
+APPROVER_BETA_ID = UUID("10000000-0000-4000-8000-000000000012")
 
 
 async def seed() -> None:
@@ -38,9 +40,21 @@ async def seed() -> None:
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with sessions() as session, session.begin():
-            for tenant_id, user_id, slug, label in (
-                (TENANT_ALPHA_ID, USER_ALPHA_ID, "alpha-shop", "Alpha Shop"),
-                (TENANT_BETA_ID, USER_BETA_ID, "beta-market", "Beta Market"),
+            for tenant_id, user_id, approver_id, slug, label in (
+                (
+                    TENANT_ALPHA_ID,
+                    USER_ALPHA_ID,
+                    APPROVER_ALPHA_ID,
+                    "alpha-shop",
+                    "Alpha Shop",
+                ),
+                (
+                    TENANT_BETA_ID,
+                    USER_BETA_ID,
+                    APPROVER_BETA_ID,
+                    "beta-market",
+                    "Beta Market",
+                ),
             ):
                 customer_id = uuid5(NAMESPACE_URL, f"resolveai:{slug}:customer")
                 inventory_id = uuid5(NAMESPACE_URL, f"resolveai:{slug}:inventory")
@@ -97,6 +111,18 @@ async def seed() -> None:
                             event_type="incident_detected",
                             actor_type=ActorType.SYSTEM,
                             payload={"source": "seed"},
+                        )
+                    )
+
+                if await session.get(User, approver_id) is None:
+                    session.add(
+                        User(
+                            id=approver_id,
+                            tenant_id=tenant_id,
+                            email=f"approver@{slug}.example",
+                            display_name=f"{label} Approver",
+                            role=UserRole.APPROVER,
+                            status=UserStatus.ACTIVE,
                         )
                     )
 

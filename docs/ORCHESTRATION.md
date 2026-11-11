@@ -23,7 +23,10 @@ flowchart LR
     J --> PL[Planner: structured model]
     PL --> R[Policy / risk check]
     R -->|allow| E[Executor]
-    R -->|deny or approval| X[Stop safely]
+    R -->|approval required| A[Durable approval pause]
+    A -->|approved| E
+    A -->|rejected / changes / expired| X[Stop safely]
+    R -->|deny| X
     E -->|successful actions| V[Verifier]
     E -->|failure or ambiguity| X
     V -->|fresh state satisfies criteria| D[Resolved]
@@ -59,7 +62,7 @@ The scenario uses exactly eight agent tool calls, matching its declared limit: t
 - Investigator, planner, executor, and verifier activity is recorded in `AgentRun` rows.
 - Every tool invocation remains a tenant-scoped `ToolExecution`.
 - Incident status transitions and structured policy/verification results are append-only incident events.
-- A policy denial or approval requirement stops before execution.
+- A policy denial stops before execution. An approval requirement persists an exact-plan request and pauses the durable run with executor still next; no mutation occurs until an authorized approval resumes that checkpoint.
 - A failed, ambiguous, or invariant-producing mutation routes to `needs_review`.
 - A failed final verification routes to `needs_review`; only successful verification marks the plan complete and incident resolved.
 
@@ -70,3 +73,9 @@ The coordinator advances one superstep per boundary and renews a short lease. A 
 Each run has a wall-clock deadline and attempt budget. Operators can pause, resume, or request cancellation. Cancellation and timeout finish in `needs_review`; exhausted attempts or an unhandled failure enter `dead_letter`. Checkpoint replay is read-only debugging: it reconstructs state but cannot execute a node or mutation.
 
 The restart integration test terminates the first coordinator immediately after the executor checkpoint, creates a new coordinator, and resumes at verification. It asserts authoritative simulator tables contain exactly one order and one `order.create` audit event.
+
+## Human Approval Boundary
+
+Deterministic risk evaluation requires approval for destructive actions, high-value refunds, low-confidence plans, incomplete evidence, and policy exceptions. The request stores stable reasons, expiry, plan version, and canonical plan hash. Decisions require an active tenant user with `approver` or `admin` role and append an immutable audit event containing actor, transition, comment, and safe metadata.
+
+Approval extends the resumed run deadline and continues from the stored policy checkpoint. Rejection and request-changes terminate the current run in review; request-changes deliberately does not let operators edit or replace a plan in place. The executor performs a fresh approval/hash/expiry check immediately before dispatch. A new API process reads the same request, audit history, workflow control row, and LangGraph checkpoint from PostgreSQL, so restart does not erase or bypass the boundary.

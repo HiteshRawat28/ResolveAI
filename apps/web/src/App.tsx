@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   controlWorkflow,
+  decideApproval,
   getIncident,
   launchScenario,
   listIncidents,
+  listApprovals,
   streamIncident,
 } from "./api";
-import type { IncidentDetail, IncidentSummary } from "./types";
+import type { Approval, IncidentDetail, IncidentSummary } from "./types";
 import { WorkflowGraph } from "./WorkflowGraph";
 
 const terminalStatuses = new Set(["resolved", "failed", "needs_review"]);
@@ -121,9 +123,15 @@ function DetailSkeleton() {
 function IncidentWorkspace({
   detail,
   onControl,
+  onApproval,
 }: {
   detail: IncidentDetail;
   onControl: (action: "pause" | "resume" | "cancel") => Promise<void>;
+  onApproval: (
+    approvalId: string,
+    action: "approve" | "reject" | "request-changes",
+    comment: string,
+  ) => Promise<void>;
 }) {
   const planActions =
     (detail.resolution_plan?.actions as
@@ -132,6 +140,7 @@ function IncidentWorkspace({
     (result) => result.passed === true,
   ).length;
   const isTerminal = terminalStatuses.has(detail.incident.status);
+  const [approvalComment, setApprovalComment] = useState("");
   return (
     <div className="workspace" data-testid="incident-workspace">
       <header className="incident-header">
@@ -194,6 +203,119 @@ function IncidentWorkspace({
               Cancel
             </button>
           </div>
+        </section>
+      ) : null}
+
+      {detail.approval ? (
+        <section
+          className="panel approval-review"
+          aria-label="Resolution plan review"
+        >
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Human approval boundary</p>
+              <h2>Resolution plan review</h2>
+            </div>
+            <span className={`pill pill--${detail.approval.status}`}>
+              {detail.approval.status.replaceAll("_", " ")}
+            </span>
+          </div>
+          <div className="approval-review__grid">
+            <div>
+              <strong>Why review is required</strong>
+              <ul className="risk-list">
+                {detail.approval.risk_reasons.map((reason, index) => (
+                  <li key={String(reason.code ?? index)}>
+                    <span>{String(reason.code).replaceAll("_", " ")}</span>
+                    <small>
+                      {String(reason.explanation ?? "Policy review required")}
+                    </small>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <strong>Immutable plan binding</strong>
+              <dl className="approval-meta">
+                <div>
+                  <dt>Version</dt>
+                  <dd>{detail.approval.plan_version}</dd>
+                </div>
+                <div>
+                  <dt>Plan hash</dt>
+                  <dd>{shortId(detail.approval.plan_hash)}</dd>
+                </div>
+                <div>
+                  <dt>Expires</dt>
+                  <dd>
+                    {detail.approval.expires_at
+                      ? relativeTime(detail.approval.expires_at)
+                      : "never"}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+          {detail.approval.status === "pending" ? (
+            <div className="approval-decision">
+              <label htmlFor="approval-comment">Decision note</label>
+              <textarea
+                id="approval-comment"
+                value={approvalComment}
+                onChange={(event) => setApprovalComment(event.target.value)}
+                placeholder="Record the rationale for this decision"
+              />
+              <div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() =>
+                    void onApproval(
+                      detail.approval!.id,
+                      "request-changes",
+                      approvalComment,
+                    )
+                  }
+                >
+                  Request changes
+                </button>
+                <button
+                  type="button"
+                  className="danger-button"
+                  onClick={() =>
+                    void onApproval(
+                      detail.approval!.id,
+                      "reject",
+                      approvalComment,
+                    )
+                  }
+                >
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  className="approve-button"
+                  onClick={() =>
+                    void onApproval(
+                      detail.approval!.id,
+                      "approve",
+                      approvalComment,
+                    )
+                  }
+                >
+                  Approve plan
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <ol className="approval-history" aria-label="Approval audit history">
+            {detail.approval.history.map((event) => (
+              <li key={String(event.id)}>
+                <strong>{String(event.action).replaceAll("-", " ")}</strong>
+                <small>{String(event.to_status).replaceAll("_", " ")}</small>
+              </li>
+            ))}
+          </ol>
         </section>
       ) : null}
 
@@ -381,11 +503,14 @@ export function App() {
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seed, setSeed] = useState(7319);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
 
   const loadIncidents = useCallback(async (signal?: AbortSignal) => {
     try {
       const records = await listIncidents(signal);
+      const approvalRecords = await listApprovals(signal);
       setIncidents(records);
+      setApprovals(approvalRecords);
       setSelectedId((current) => current ?? records[0]?.id ?? null);
       setError(null);
     } catch (caught) {
@@ -463,6 +588,23 @@ export function App() {
     }
   }
 
+  async function handleApproval(
+    approvalId: string,
+    action: "approve" | "reject" | "request-changes",
+    comment: string,
+  ) {
+    setError(null);
+    try {
+      const decision = await decideApproval(approvalId, action, comment);
+      setApprovals(await listApprovals());
+      setDetail(await getIncident(decision.incident_id));
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "Approval decision failed",
+      );
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -484,6 +626,9 @@ export function App() {
           </a>
           <a href="#policy">
             <span>⌾</span> Policy monitor
+          </a>
+          <a href="#approvals">
+            <span>✓</span> Approvals
           </a>
         </nav>
         <div className="environment-card">
@@ -520,6 +665,45 @@ export function App() {
           </div>
           <small>Payment captured · order missing</small>
         </div>
+        <section
+          className="approval-inbox"
+          id="approvals"
+          aria-label="Approval inbox"
+        >
+          <header>
+            <div>
+              <p className="eyebrow">Human review</p>
+              <h3>Approval inbox</h3>
+            </div>
+            <span>
+              {approvals.filter((item) => item.status === "pending").length}
+            </span>
+          </header>
+          {approvals.length ? (
+            <ul>
+              {approvals.map((approval) => (
+                <li key={approval.id}>
+                  <button
+                    type="button"
+                    onClick={() => selectIncident(approval.incident_id)}
+                  >
+                    <strong>{approval.incident_title}</strong>
+                    <small>
+                      {approval.risk_reasons
+                        .map((item) => String(item.code))
+                        .join(" · ")}
+                    </small>
+                    <span className={`pill pill--${approval.status}`}>
+                      {approval.status.replaceAll("_", " ")}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No plans awaiting review.</p>
+          )}
+        </section>
         {loading ? (
           <DetailSkeleton />
         ) : (
@@ -554,6 +738,7 @@ export function App() {
             <IncidentWorkspace
               detail={detail}
               onControl={handleWorkflowControl}
+              onApproval={handleApproval}
             />
           ) : null}
           {!detail && !selectedId ? (

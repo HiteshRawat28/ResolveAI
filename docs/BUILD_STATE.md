@@ -22,16 +22,20 @@ Last updated: 2026-11-11
 - Added mocked provider contract tests and an opt-in live-model compatibility test that is skipped unless explicitly enabled. Normal tests and the default runtime require no API key.
 - Implemented durable LangGraph execution with PostgreSQL checkpoints, synchronous per-superstep durability, application-owned workflow control rows, tenant-prefixed threads, forced checkpoint RLS, restricted deserialization, leases, startup recovery, per-node retries, deadlines, attempt budgets, pause/resume/cancel, timeout, dead-letter state, and read-only checkpoint replay.
 - Added workflow recovery projections and controls to the operations API, SSE detail payload, and console. Added a PostgreSQL integration test that terminates after a successful executor mutation, resumes with a fresh coordinator, and proves one order and one mutation audit event.
+- Implemented deterministic risk-based approval for high-value refunds, destructive actions, low-confidence plans, incomplete evidence, and policy exceptions. Pending requests bind the exact plan version/hash, expire, and pause the durable workflow before executor.
+- Added approver/admin authorization, approve/reject/request-changes transitions, PostgreSQL-persisted immutable approval history, fresh executor validation, restart-safe checkpoint resume, tenant approval APIs, authenticated SSE projections, and an approval inbox plus plan-review console.
+- Added approval risk unit coverage, authoritative PostgreSQL integration coverage for pending/no-action, unauthorized, approve/restart/resume, reject, request-changes, and expiry paths, plus a real-stack Playwright approval-to-resolution flow.
 
 ## Current Repository State
 
-- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, and durable workflow recovery are **Implemented** and **Verified**. The broader four-scenario initial release remains **Planned**.
-- Database head: `8f31c6d2a4b0`, adding tenant-scoped durable workflow control state. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
+- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, and risk-based human approval are **Implemented** and **Verified**. The broader four-scenario initial release remains **Planned**.
+- Database head: `c4a91d2e7b63`, adding exact-plan approval risk metadata and immutable approval audit history. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
-- Operations authentication: synthetic local bearer principals map to fixed tenant/actor identities; this is not production authentication.
+- Operations authentication: synthetic local bearer principals map to fixed tenant/actor/role identities; the default console identity is the seeded Alpha approver. This is not production authentication.
 - Live updates: authenticated SSE-over-fetch keeps credentials in headers and streams validated incident-detail projections.
 - Redis: absent because no implemented workflow uses it.
 - Workflow runtime: PostgreSQL checkpoints plus a `workflow_runs` lease/control record. Replay is read-only and can never re-execute mutations.
+- Approval runtime: PostgreSQL request and append-only history records bind the current plan hash. Pending requests pause before executor; approval resumes the original checkpoint; reject/request-changes terminate it in review.
 - Model runtime: `LLM_PROVIDER=scripted` by default; `openai` is opt-in and requires `OPENAI_API_KEY`. Provider pricing rates default to zero and must be configured for meaningful cost estimates.
 - Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
 
@@ -180,9 +184,31 @@ make e2e
 
 The recovery test first paused a pending run and proved that no order was created, resumed it, stopped the first coordinator after `executor`, waited for its lease to expire, then used a fresh coordinator to continue at `verifier`. Authoritative simulator state contained exactly one order and one `order.create` audit record. Cross-tenant checkpoint access was denied and checkpoint reconstruction completed in read-only mode.
 
+Risk-approval verification executed on 2026-11-11:
+
+```bash
+make migrate
+# Alembic upgraded PostgreSQL to c4a91d2e7b63 (head).
+
+make verify
+# Ruff, ESLint, Ruff format (113 files), and Prettier passed.
+# Pytest: 43 passed, 1 skipped in 7.62s; the opt-in live-provider test was skipped.
+# Vitest: 4 passed in 2 files.
+# TypeScript checking and Vite production build passed (38 modules transformed).
+
+make e2e
+# Playwright Chromium: 1 passed in 2.8s. The browser observed awaiting approval,
+# a paused recovery state, no pre-approval create-order execution, the immutable
+# risk/plan review, authorized approval, checkpoint resume, and verified resolution.
+```
+
+The PostgreSQL approval integration tests reconstructed both the workflow coordinator and approval service to simulate service restart. They proved that pending approval produced no order or create-order tool execution, an operator could not approve, an approver resumed the stored checkpoint to exactly one order, rejection and request-changes prevented execution, and an expired request was persisted as expired and could not be reused. Request and decision transitions were read back from immutable audit history.
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
+- Request-changes closes the current plan/run in `needs_review`; plan editing, regeneration, and resubmission are not yet implemented.
+- Expiry is enforced and audited when a decision or executor validation encounters it; there is no scheduler that proactively changes untouched expired inbox rows.
 - The API process currently hosts the coordinator. Production deployment still needs a dedicated worker identity/tenant-discovery design, although checkpoint and lease semantics are already durable.
 - SSE clients receive current projections but do not yet implement resumable event IDs; reconnect falls back to a fresh detail read.
 - Scenario-launch correlation is durable and idempotent for normal replay, but simultaneous first submissions with the same new key are not covered by a dedicated concurrency test.

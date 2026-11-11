@@ -3,6 +3,7 @@ import type {
   IncidentSummary,
   ScenarioLaunch,
   WorkflowRecovery,
+  Approval,
 } from "./types";
 
 const token =
@@ -30,6 +31,26 @@ async function decode<T>(response: Response): Promise<T> {
 export async function listIncidents(signal?: AbortSignal) {
   return decode<IncidentSummary[]>(
     await fetch("/api/operations/incidents", { headers: headers(), signal }),
+  );
+}
+
+export async function listApprovals(signal?: AbortSignal) {
+  return decode<Approval[]>(
+    await fetch("/api/operations/approvals", { headers: headers(), signal }),
+  );
+}
+
+export async function decideApproval(
+  approvalId: string,
+  action: "approve" | "reject" | "request-changes",
+  comment: string,
+) {
+  return decode<Approval>(
+    await fetch(`/api/operations/approvals/${approvalId}/${action}`, {
+      method: "POST",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ comment: comment || null }),
+    }),
   );
 }
 

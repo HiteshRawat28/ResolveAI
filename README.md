@@ -36,7 +36,7 @@ make ps
 make smoke
 ```
 
-Open the operations console at <http://localhost:5173>. Use the scenario seed field and **Launch scenario** to start payment-captured/order-missing recovery. The console follows the incident over authenticated server-sent events and displays the final authoritative state after independent verification. API documentation is available at <http://localhost:8000/docs> and simulator documentation at <http://localhost:8001/docs>.
+Open the operations console at <http://localhost:5173>. Use the scenario seed field and **Launch scenario** to start payment-captured/order-missing recovery. The local console uses the seeded Alpha approver identity: review the immutable plan and risk reasons in the approval inbox, then approve it to resume execution from its checkpoint. Reject and request-changes stop the current workflow without running its actions. The console follows the incident over authenticated server-sent events and displays the final authoritative state after independent verification. API documentation is available at <http://localhost:8000/docs> and simulator documentation at <http://localhost:8001/docs>.
 
 Workflow state is checkpointed in PostgreSQL after each LangGraph superstep. The incident workspace displays recovery status and offers pause, resume, and cancel controls. `make migrate` applies both Alembic migrations and package-managed LangGraph checkpoint tables, RLS policies, and runtime grants.
 
@@ -51,7 +51,7 @@ make seed
 make smoke
 ```
 
-Then open <http://localhost:5173>, keep seed `7319`, and choose **Launch scenario**. A successful run ends at `resolved` and displays one captured payment, one active order, one sent notification, four passing verification checks, and zero invariant violations.
+Then open <http://localhost:5173>, keep seed `7319`, choose **Launch scenario**, review the pending plan, and choose **Approve plan**. No mutation occurs while approval is pending. A successful resumed run ends at `resolved` and displays one captured payment, one active order, one sent notification, four passing verification checks, and zero invariant violations.
 
 Run all deterministic checks, then reseed and run the browser flow:
 
@@ -85,7 +85,7 @@ See `docs/BUILD_STATE.md` for verified commands, known issues, and the exact nex
 
 ## Configuration
 
-Both Python services validate required configuration at startup. `DATABASE_URL` must use the `postgresql+asyncpg://` scheme. Docker Compose derives it from the PostgreSQL variables in `.env.example`; `SIMULATOR_TENANT_TOKENS` maps trusted API tenant context to simulator credentials, `DEMO_API_TOKENS` maps synthetic local console credentials to fixed tenant/actor identities, and `HIGH_VALUE_REFUND_THRESHOLD` configures the strict-above approval boundary. Logs are emitted as one JSON object per line and include service, environment, level, event, and request correlation fields.
+Both Python services validate required configuration at startup. `DATABASE_URL` must use the `postgresql+asyncpg://` scheme. Docker Compose derives it from the PostgreSQL variables in `.env.example`; `SIMULATOR_TENANT_TOKENS` maps trusted API tenant context to simulator credentials, and `DEMO_API_TOKENS` maps synthetic local console credentials to fixed tenant/actor identities and roles. `HIGH_VALUE_REFUND_THRESHOLD`, `PLAN_APPROVAL_CONFIDENCE_THRESHOLD`, and `APPROVAL_EXPIRY_SECONDS` configure deterministic approval gates. Logs are emitted as one JSON object per line and include service, environment, level, event, and request correlation fields.
 
 `LLM_PROVIDER=scripted` is the safe default and requires no API key. To use OpenAI, set `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `LLM_MODEL`, and current input/output price rates in `.env`, then rebuild the API. Model calls use bounded retries and strict Pydantic outputs; no mutation tools are sent to investigator agents. See `docs/LLM_PROVIDER.md` for all settings and the opt-in live test.
 

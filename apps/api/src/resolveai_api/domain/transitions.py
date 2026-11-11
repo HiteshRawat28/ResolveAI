@@ -165,11 +165,13 @@ APPROVAL_TRANSITIONS = {
     ApprovalStatus.PENDING: {
         ApprovalStatus.APPROVED,
         ApprovalStatus.REJECTED,
+        ApprovalStatus.REQUEST_CHANGES,
         ApprovalStatus.EXPIRED,
         ApprovalStatus.CANCELLED,
     },
     ApprovalStatus.APPROVED: set(),
     ApprovalStatus.REJECTED: set(),
+    ApprovalStatus.REQUEST_CHANGES: set(),
     ApprovalStatus.EXPIRED: set(),
     ApprovalStatus.CANCELLED: set(),
 }

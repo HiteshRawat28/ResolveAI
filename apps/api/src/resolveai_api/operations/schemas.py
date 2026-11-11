@@ -50,6 +50,27 @@ class CheckpointReplayRequest(StrictModel):
     checkpoint_id: str = Field(min_length=1, max_length=100)
 
 
+class ApprovalDecisionRequest(StrictModel):
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class ApprovalView(StrictModel):
+    id: UUID
+    incident_id: UUID
+    incident_title: str
+    resolution_plan_id: UUID
+    plan_version: int
+    plan_hash: str
+    status: str
+    risk_reasons: list[dict[str, Any]]
+    actions: list[dict[str, Any]]
+    verification_criteria: list[dict[str, Any]]
+    requested_at: datetime
+    expires_at: datetime | None
+    decided_at: datetime | None
+    history: list[dict[str, Any]]
+
+
 class WorkflowNodeView(StrictModel):
     id: str
     label: str
@@ -72,3 +93,4 @@ class IncidentDetail(StrictModel):
     before_state: dict[str, Any]
     after_state: dict[str, Any]
     workflow_recovery: WorkflowRecoveryView | None
+    approval: ApprovalView | None

@@ -96,6 +96,7 @@ class ApprovalStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+    REQUEST_CHANGES = "request_changes"
     EXPIRED = "expired"
     CANCELLED = "cancelled"
 

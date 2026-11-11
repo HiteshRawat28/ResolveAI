@@ -51,7 +51,7 @@ The target suite will drive the public API and orchestration through the four in
 
 The first scenario is implemented; the other three remain planned. Each implemented scenario must assert initial corruption, incident/evidence/plan history, allowed or denied actions, final authoritative domain records, verification findings, and audit completeness. Where approval is required, test approve, deny, stale approval, and unauthorized approver paths.
 
-The implemented Playwright smoke test launches the payment-captured/order-missing scenario through the real console, waits for `resolved`, and asserts the workflow verifier, invariant-clear state, before/after comparison, and executed order action. The canonical `make e2e` target runs against the Compose stack in the pinned Playwright container.
+The implemented Playwright smoke test launches the payment-captured/order-missing scenario through the real console, observes the durable approval pause, confirms no create-order action is present, reviews and approves the immutable plan, waits for `resolved`, and asserts the workflow verifier, invariant-clear state, before/after comparison, and executed order action. The canonical `make e2e` target runs against the Compose stack in the pinned Playwright container.
 
 ### Model-contract tests
 
@@ -80,6 +80,8 @@ For every mutation verify:
 ### Policy and approval
 
 Verify allow, deny, and require-approval decisions at configured boundaries. Cover values immediately below, at, and above thresholds; cumulative exposure; missing evidence; expired/revoked approval; wrong tenant/actor; changed plan hash; and policy-relevant fact changes before execution.
+
+The approval integration suite must additionally inspect authoritative simulator and control-plane state to prove pending requests execute nothing, unauthorized operators cannot decide, approve resumes a fresh coordinator from the stored checkpoint exactly once, reject and request-changes prevent execution, expired requests stay unusable, and request/decision/expiry history remains append-only across service reconstruction.
 
 ### Verification
 

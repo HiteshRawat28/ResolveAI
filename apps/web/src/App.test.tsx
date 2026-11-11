@@ -78,6 +78,7 @@ const detail = {
     last_error_code: null,
     replay_count: 0,
   },
+  approval: null,
 };
 
 function response(payload: unknown, ok = true) {
@@ -93,6 +94,7 @@ beforeEach(() => {
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/operations/approvals")) return response([]);
       if (url.endsWith("/operations/incidents")) return response([incident]);
       if (url.includes(`/operations/incidents/${incident.id}`))
         return response(detail);
@@ -136,6 +138,7 @@ test("shows a useful empty queue state", async () => {
 test("launches the scenario and selects its incident", async () => {
   vi.mocked(fetch).mockImplementation((input, init) => {
     const url = String(input);
+    if (url.endsWith("/operations/approvals")) return response([]);
     if (init?.method === "POST") {
       return response({
         incident_id: incident.id,

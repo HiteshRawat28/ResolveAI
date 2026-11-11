@@ -7,6 +7,8 @@ from fastapi.responses import StreamingResponse
 
 from .auth import DemoContext
 from .schemas import (
+    ApprovalDecisionRequest,
+    ApprovalView,
     CheckpointReplayRequest,
     IncidentDetail,
     IncidentSummary,
@@ -16,6 +18,39 @@ from .schemas import (
 )
 
 router = APIRouter(prefix="/operations", tags=["operations-console"])
+
+
+@router.get("/approvals", response_model=list[ApprovalView])
+async def approval_inbox(request: Request, context: DemoContext) -> list[ApprovalView]:
+    return await request.app.state.operations.list_approvals(context)
+
+
+@router.post("/approvals/{approval_id}/{action}", response_model=ApprovalView)
+async def decide_approval(
+    approval_id: UUID,
+    action: str,
+    body: ApprovalDecisionRequest,
+    request: Request,
+    context: DemoContext,
+) -> ApprovalView:
+    try:
+        _, _incident_id, workflow_run_id = await request.app.state.approvals.decide(
+            context, approval_id, action, body.comment
+        )
+        if action == "approve" and workflow_run_id is not None:
+            task = asyncio.create_task(
+                request.app.state.workflow_coordinator.execute(context, workflow_run_id)
+            )
+            request.app.state.workflow_tasks.add(task)
+            task.add_done_callback(request.app.state.workflow_tasks.discard)
+        approvals = await request.app.state.operations.list_approvals(context)
+        return next(item for item in approvals if item.id == approval_id)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.get("/incidents", response_model=list[IncidentSummary])

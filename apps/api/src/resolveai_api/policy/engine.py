@@ -391,8 +391,8 @@ class PolicyInvariantEngine:
         exact_action = (
             any(
                 action.get("tool") == "refund_payment"
-                and action.get("payment_id") == str(payment_id)
-                and action.get("idempotency_key") == idempotency_key
+                and (action.get("input") or action).get("payment_id") == str(payment_id)
+                and (action.get("input") or action).get("idempotency_key") == idempotency_key
                 for action in plan.actions
             )
             if plan is not None
@@ -404,6 +404,7 @@ class PolicyInvariantEngine:
             and plan.status is ResolutionPlanStatus.APPROVED
             and approval is not None
             and approval.status is ApprovalStatus.APPROVED
+            and approval.plan_hash == plan.plan_hash
             and (approval.expires_at is None or approval.expires_at > now)
             and exact_action
         )

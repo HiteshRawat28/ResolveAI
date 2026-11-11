@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from resolveai_api.domain.models import (
     AgentRun,
+    ApprovalAuditEvent,
     ApprovalRequest,
     Customer,
     Incident,
@@ -114,6 +115,10 @@ class ApprovalRequestRepository(TenantScopedRepository[ApprovalRequest]):
         return await self.session.scalar(
             self._base_query().where(ApprovalRequest.resolution_plan_id == plan_id)
         )
+
+
+class ApprovalAuditEventRepository(TenantScopedRepository[ApprovalAuditEvent]):
+    model = ApprovalAuditEvent
 
 
 class ToolExecutionRepository(TenantScopedRepository[ToolExecution]):

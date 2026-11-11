@@ -364,6 +364,29 @@ Use LangGraph's PostgreSQL checkpointer with synchronous durability after every 
 - Startup recovery is limited to principals in local authenticated configuration. A production worker identity and tenant-discovery mechanism remains necessary before production deployment.
 - LangGraph tables are package-managed and excluded from Alembic autogeneration; `make migrate` applies their setup, RLS, and grants.
 
+## ADR-018: Pause Durable Workflows at an Exact-Plan Human Approval Boundary
+
+- **Status:** Accepted
+- **Date:** 2026-11-11
+
+### Context
+
+High-risk execution cannot rely on a model's risk label or an in-memory prompt. Approvers need a stable plan to review, authorization and expiry must survive process restart, and no action may run while a decision is pending. A decision record alone is insufficient if its history can be rewritten or if workflow resume restarts completed nodes.
+
+### Decision
+
+Evaluate destructive actions, high-value refunds, low-confidence plans, incomplete evidence, and policy exceptions in deterministic code. At the policy node, persist one tenant-scoped pending request containing stable risk reasons, expiry, plan version, and canonical plan hash, append a request event, and checkpoint with executor as the next node. Pause the application-owned workflow run before executor.
+
+Allow only active tenant users with `approver` or `admin` role to approve, reject, or request changes. Serialize decisions with a row lock, reject expired or stale-plan requests, and append every transition to an immutable approval audit table protected from application update/delete. Approval resumes the same checkpoint after extending the workflow deadline; rejection or request-changes cancels the current run and routes the incident to review. Revalidate status, plan hash, and expiry in executor immediately before mutation.
+
+### Consequences
+
+- No model, request body, or workflow caller can grant approval or select a tenant identity.
+- PostgreSQL stores the request, history, control row, and graph checkpoint, so an API restart does not lose the boundary.
+- The same immutable plan cannot execute before approval, after rejection, or after expiry.
+- Request-changes closes the current workflow and plan; automatic plan revision and resubmission are future product work.
+- Expiry is enforced on decision and execution paths. A scheduler that proactively marks untouched expired inbox records is not currently required.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:

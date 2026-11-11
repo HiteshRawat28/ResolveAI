@@ -485,6 +485,8 @@ async def test_high_value_refund_requires_exact_approved_plan(admin_engine) -> N
             ApprovalRequest(
                 tenant_id=TENANT_A,
                 resolution_plan_id=plan.id,
+                plan_hash=plan.plan_hash,
+                risk_reasons=[{"code": "HIGH_VALUE_REFUND"}],
                 status=ApprovalStatus.APPROVED,
                 requested_by_user_id=user.id,
                 decided_by_user_id=user.id,

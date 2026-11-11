@@ -157,7 +157,7 @@ class ScriptedModelProvider:
                             "The payment capture committed, but no order was created after the "
                             "timeout."
                         ),
-                        "confidence": 1.0,
+                        "confidence": 0.8,
                         "evidence_ids": ["payment.state", "order.by_payment"],
                     }
                 ],

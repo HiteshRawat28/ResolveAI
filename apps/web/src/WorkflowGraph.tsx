@@ -71,23 +71,37 @@ export function WorkflowGraph({ workflow }: { workflow: WorkflowNode[] }) {
   }));
 
   return (
-    <div className="workflow-canvas" aria-label="Agent workflow graph">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.16 }}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={false}
-        minZoom={0.55}
-        maxZoom={1.25}
-        proOptions={{ hideAttribution: true }}
-      >
-        <Background color="#243249" gap={24} size={1} />
-        <Controls showInteractive={false} />
-      </ReactFlow>
+    <div className="workflow-visualization">
+      <ol className="workflow-status-list" aria-label="Workflow node status">
+        {workflow.map((item) => (
+          <li
+            key={item.id}
+            className={`workflow-status workflow-status--${item.status}`}
+          >
+            <span aria-hidden="true" />
+            <strong>{item.label}</strong>
+            <small>{item.status.replaceAll("_", " ")}</small>
+          </li>
+        ))}
+      </ol>
+      <div className="workflow-canvas" aria-label="Agent workflow graph">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          fitView
+          fitViewOptions={{ padding: 0.16 }}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          elementsSelectable={false}
+          minZoom={0.55}
+          maxZoom={1.25}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background color="#243249" gap={24} size={1} />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      </div>
     </div>
   );
 }

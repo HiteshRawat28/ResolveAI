@@ -1,7 +1,7 @@
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, TypeVar, cast
 from uuid import UUID
@@ -13,16 +13,25 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from resolveai_api.approvals.risk import approval_risks
 from resolveai_api.db.repositories import IncidentRepository, ResolutionPlanRepository
 from resolveai_api.db.session import TenantDatabase
 from resolveai_api.domain.enums import (
     ActorType,
     AgentRole,
     AgentRunStatus,
+    ApprovalStatus,
     IncidentStatus,
     ResolutionPlanStatus,
 )
-from resolveai_api.domain.models import AgentRun, Incident, IncidentEvent, ResolutionPlan
+from resolveai_api.domain.models import (
+    AgentRun,
+    ApprovalAuditEvent,
+    ApprovalRequest,
+    Incident,
+    IncidentEvent,
+    ResolutionPlan,
+)
 from resolveai_api.domain.services import IncidentService
 from resolveai_api.llm.prompts import PromptRepository
 from resolveai_api.llm.provider import (
@@ -97,12 +106,16 @@ class ResolutionWorkflow:
         model_provider: StructuredModelProvider | None = None,
         prompts: PromptRepository | None = None,
         high_value_refund_threshold: Decimal = Decimal("100.00"),
+        approval_confidence_threshold: float = 0.75,
+        approval_expiry_seconds: int = 900,
     ) -> None:
         self.database = database
         self.simulator = simulator
         self.model_provider = model_provider or ScriptedModelProvider()
         self.prompts = prompts or PromptRepository()
         self.high_value_refund_threshold = high_value_refund_threshold
+        self.approval_confidence_threshold = approval_confidence_threshold
+        self.approval_expiry_seconds = approval_expiry_seconds
         self.graph = self._build_graph()
 
     async def run(
@@ -611,14 +624,47 @@ class ResolutionWorkflow:
             requires_approval = any(
                 item.decision is PolicyDecision.REQUIRE_APPROVAL for item in decisions
             )
-            if allowed:
+            risks = approval_risks(
+                actions=[item.model_dump(mode="json") for item in plan_state.actions],
+                root_causes=state["candidate_root_causes"],
+                evidence_ids={item.id for item in state["evidence"]},
+                policy_decisions=decisions,
+                confidence_threshold=self.approval_confidence_threshold,
+            )
+            requires_approval = requires_approval or bool(risks)
+            if allowed and not requires_approval:
                 plan.status = ResolutionPlanStatus.APPROVED
                 target = IncidentStatus.APPROVED
                 final_status = WorkflowFinalStatus.RUNNING
             elif requires_approval:
                 plan.status = ResolutionPlanStatus.AWAITING_APPROVAL
                 target = IncidentStatus.AWAITING_APPROVAL
-                final_status = WorkflowFinalStatus.NEEDS_REVIEW
+                final_status = WorkflowFinalStatus.RUNNING
+                approval = ApprovalRequest(
+                    tenant_id=tenant.tenant_id,
+                    resolution_plan_id=plan.id,
+                    plan_hash=plan.plan_hash,
+                    risk_reasons=risks,
+                    status=ApprovalStatus.PENDING,
+                    requested_by_user_id=tenant.actor_id,
+                    expires_at=datetime.now(UTC) + timedelta(seconds=self.approval_expiry_seconds),
+                )
+                session.add(approval)
+                await session.flush()
+                session.add(
+                    ApprovalAuditEvent(
+                        tenant_id=tenant.tenant_id,
+                        approval_request_id=approval.id,
+                        incident_id=state["incident"].id,
+                        plan_hash=plan.plan_hash,
+                        action="request",
+                        actor_id=tenant.actor_id,
+                        from_status=None,
+                        to_status=ApprovalStatus.PENDING.value,
+                        comment=None,
+                        details={"risk_reasons": risks},
+                    )
+                )
             else:
                 plan.status = ResolutionPlanStatus.FAILED
                 target = IncidentStatus.FAILED
@@ -629,7 +675,10 @@ class ResolutionWorkflow:
                 tenant,
                 state["incident"].id,
                 "policy_evaluated",
-                {"decisions": [item.model_dump(mode="json") for item in decisions]},
+                {
+                    "decisions": [item.model_dump(mode="json") for item in decisions],
+                    "approval_risks": risks,
+                },
             )
         return {
             "incident": state["incident"].model_copy(
@@ -655,6 +704,20 @@ class ResolutionWorkflow:
             incident = await IncidentRepository(session, tenant).get(state["incident"].id)
             await self._transition(session, tenant, incident, IncidentStatus.EXECUTING, run.id)
             plan = await ResolutionPlanRepository(session, tenant).get(plan_state.id)
+            if plan.status is not ResolutionPlanStatus.APPROVED:
+                raise RuntimeError("executor requires a deterministically approved plan")
+            approval = await session.scalar(
+                select(ApprovalRequest).where(
+                    ApprovalRequest.tenant_id == tenant.tenant_id,
+                    ApprovalRequest.resolution_plan_id == plan.id,
+                )
+            )
+            if approval is not None and (
+                approval.status is not ApprovalStatus.APPROVED
+                or approval.plan_hash != plan.plan_hash
+                or (approval.expires_at is not None and approval.expires_at <= datetime.now(UTC))
+            ):
+                raise RuntimeError("executor approval is missing, expired, or stale")
             plan.status = ResolutionPlanStatus.EXECUTING
             tools = self._tools(session)
             context = self._tool_context(tenant, state, run, plan_state.id)

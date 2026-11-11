@@ -397,6 +397,8 @@ class ApprovalRequest(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):
     )
 
     resolution_plan_id: Mapped[UUID]
+    plan_hash: Mapped[str] = mapped_column(String(64))
+    risk_reasons: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     status: Mapped[ApprovalStatus] = mapped_column(
         domain_enum(ApprovalStatus, "approval_status"), default=ApprovalStatus.PENDING
     )
@@ -405,6 +407,42 @@ class ApprovalRequest(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):
     reason: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ApprovalAuditEvent(Base, IdentityMixin, TenantOwnedMixin):
+    __tablename__ = "approval_audit_events"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_approval_audit_events_tenant_id_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "approval_request_id"],
+            ["approval_requests.tenant_id", "approval_requests.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "incident_id"],
+            ["incidents.tenant_id", "incidents.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "actor_id"],
+            ["users.tenant_id", "users.id"],
+            ondelete="RESTRICT",
+        ),
+        Index("ix_approval_audit_tenant_request", "tenant_id", "approval_request_id"),
+    )
+
+    approval_request_id: Mapped[UUID]
+    incident_id: Mapped[UUID]
+    plan_hash: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(50))
+    actor_id: Mapped[UUID | None]
+    from_status: Mapped[str | None] = mapped_column(String(50))
+    to_status: Mapped[str] = mapped_column(String(50))
+    comment: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class ToolExecution(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):

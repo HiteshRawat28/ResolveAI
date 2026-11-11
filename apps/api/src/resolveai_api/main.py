@@ -9,9 +9,9 @@ from resolveai_common.health import create_health_router
 from resolveai_common.logging import RequestLoggingMiddleware, configure_logging
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from .approvals.service import ApprovalService
 from .config import ApiSettings
 from .db.session import TenantDatabase
-from .domain.enums import UserRole
 from .llm.factory import build_model_provider
 from .operations.api import router as operations_router
 from .operations.service import OperationsService
@@ -44,6 +44,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         simulator,
         model_provider=model_provider,
         high_value_refund_threshold=resolved_settings.high_value_refund_threshold,
+        approval_confidence_threshold=resolved_settings.plan_approval_confidence_threshold,
+        approval_expiry_seconds=resolved_settings.approval_expiry_seconds,
     )
     workflow_coordinator = DurableWorkflowCoordinator(
         database,
@@ -65,8 +67,13 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
                         for principal in resolved_settings.demo_api_tokens.values()
                     }
                     for tenant_id, actor_id in principals:
+                        principal = next(
+                            item
+                            for item in resolved_settings.demo_api_tokens.values()
+                            if item.tenant_id == tenant_id and item.actor_id == actor_id
+                        )
                         context = TenantContext(
-                            tenant_id=tenant_id, actor_id=actor_id, role=UserRole.OPERATOR
+                            tenant_id=tenant_id, actor_id=actor_id, role=principal.role
                         )
                         for run_id in await workflow_coordinator.recoverable_run_ids(context):
                             await workflow_coordinator.execute(context, run_id)
@@ -102,6 +109,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     application.state.operations = OperationsService(
         database, simulator, workflow, workflow_coordinator
     )
+    application.state.approvals = ApprovalService(database, workflow_coordinator)
     application.state.workflow_tasks = workflow_tasks
     application.add_middleware(RequestLoggingMiddleware)
     application.add_middleware(

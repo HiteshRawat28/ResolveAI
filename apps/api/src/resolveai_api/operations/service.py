@@ -15,6 +15,8 @@ from resolveai_api.domain.enums import (
 )
 from resolveai_api.domain.models import (
     AgentRun,
+    ApprovalAuditEvent,
+    ApprovalRequest,
     Incident,
     IncidentEvent,
     InvariantViolation,
@@ -31,6 +33,7 @@ from resolveai_api.tools.client import SimulatorClient
 from resolveai_api.tools.schemas import NotificationRecord
 
 from .schemas import (
+    ApprovalView,
     IncidentDetail,
     IncidentSummary,
     ScenarioLaunchResponse,
@@ -62,6 +65,17 @@ class OperationsService:
                 .order_by(Incident.created_at.desc(), Incident.id)
             )
             return [self._summary(item) for item in incidents.all()]
+
+    async def list_approvals(self, context: TenantContext) -> list[ApprovalView]:
+        async with self.database.session(context) as session:
+            approvals = (
+                await session.scalars(
+                    select(ApprovalRequest)
+                    .where(ApprovalRequest.tenant_id == context.tenant_id)
+                    .order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id)
+                )
+            ).all()
+            return [await self._approval_view(session, context, item) for item in approvals]
 
     async def launch(
         self,
@@ -261,6 +275,21 @@ class OperationsService:
                     WorkflowRun.incident_id == incident_id,
                 )
             )
+            approval = await session.scalar(
+                select(ApprovalRequest)
+                .join(
+                    ResolutionPlan,
+                    (ResolutionPlan.tenant_id == ApprovalRequest.tenant_id)
+                    & (ResolutionPlan.id == ApprovalRequest.resolution_plan_id),
+                )
+                .where(
+                    ApprovalRequest.tenant_id == context.tenant_id,
+                    ResolutionPlan.incident_id == incident_id,
+                )
+            )
+            approval_view = (
+                await self._approval_view(session, context, approval) if approval else None
+            )
 
         after = await self._authoritative_state(context, detail_seed, tools)
         evidence, findings, roots, verification = self._structured_outputs(runs)
@@ -297,6 +326,59 @@ class OperationsService:
             before_state=detail_seed["before_state"],
             after_state=after,
             workflow_recovery=self._workflow_recovery(workflow_run),
+            approval=approval_view,
+        )
+
+    @staticmethod
+    async def _approval_view(session, context, approval: ApprovalRequest) -> ApprovalView:
+        plan = await session.scalar(
+            select(ResolutionPlan).where(
+                ResolutionPlan.tenant_id == context.tenant_id,
+                ResolutionPlan.id == approval.resolution_plan_id,
+            )
+        )
+        incident = await session.scalar(
+            select(Incident).where(
+                Incident.tenant_id == context.tenant_id,
+                Incident.id == plan.incident_id,
+            )
+        )
+        history = (
+            await session.scalars(
+                select(ApprovalAuditEvent)
+                .where(
+                    ApprovalAuditEvent.tenant_id == context.tenant_id,
+                    ApprovalAuditEvent.approval_request_id == approval.id,
+                )
+                .order_by(ApprovalAuditEvent.created_at, ApprovalAuditEvent.id)
+            )
+        ).all()
+        return ApprovalView(
+            id=approval.id,
+            incident_id=incident.id,
+            incident_title=incident.title,
+            resolution_plan_id=plan.id,
+            plan_version=plan.version,
+            plan_hash=approval.plan_hash,
+            status=approval.status.value,
+            risk_reasons=approval.risk_reasons,
+            actions=plan.actions,
+            verification_criteria=plan.verification_criteria,
+            requested_at=approval.created_at,
+            expires_at=approval.expires_at,
+            decided_at=approval.decided_at,
+            history=[
+                {
+                    "id": str(item.id),
+                    "action": item.action,
+                    "from_status": item.from_status,
+                    "to_status": item.to_status,
+                    "comment": item.comment,
+                    "actor_id": str(item.actor_id) if item.actor_id else None,
+                    "created_at": item.created_at.isoformat(),
+                }
+                for item in history
+            ],
         )
 
     async def workflow_control(
@@ -331,6 +413,8 @@ class OperationsService:
                 len(detail.evidence),
                 detail.workflow_recovery.status if detail.workflow_recovery else None,
                 detail.workflow_recovery.checkpoint_id if detail.workflow_recovery else None,
+                detail.approval.status if detail.approval else None,
+                len(detail.approval.history) if detail.approval else 0,
             )
             if fingerprint != last_fingerprint:
                 yield f"event: incident.updated\ndata: {detail.model_dump_json()}\n\n"
