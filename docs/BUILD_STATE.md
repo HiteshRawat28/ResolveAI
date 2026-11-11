@@ -29,10 +29,13 @@ Last updated: 2026-11-11
 - Added administrator-only ingestion, immutable source versions, SHA-256 document/chunk hashes, effective-date and JSON metadata filters, idempotent identical replay, changed-content rejection, structured conflicting-policy detection, and explicit untrusted-data model envelopes.
 - Grounded the payment, order, and inventory investigators plus planner with versioned v2 prompts. Persisted source/version/excerpt/score citations per agent run and added a responsive Grounding sources panel without storing or displaying private reasoning.
 - Added two-tenant PostgreSQL retrieval tests for row isolation, effective versions, hybrid lexical/semantic behavior, long multi-term queries, conflicts, injected instructions, hashes, and empty results. The real browser flow verifies the current order-recovery runbook citation.
+- Added a strict versioned scenario contract with explicit family, difficulty, execution mode, initial/expected state, required/forbidden actions, business invariants, approval requirements, and cost/latency/tool-call limits.
+- Added 22 deterministic YAML scenarios covering all 14 requested incident families with 7 easy, 7 medium, and 8 hard variants. Scenario behavior is selected by declared execution mode and trigger operation, never by scenario-ID-specific code or prompt tuning.
+- Added catalog-wide schema/determinism tests plus authenticated PostgreSQL integration coverage that loads, starts, and inspects every scenario. The existing payment-captured/order-missing case remains authoritative; the other catalog entries are honest declarative evaluation fixtures pending their domain adapters and workflows.
 
 ## Current Repository State
 
-- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, and grounded hybrid retrieval are **Implemented** and **Verified**. The broader four-scenario initial release remains **Planned**.
+- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, grounded hybrid retrieval, and 22-definition deterministic scenario evaluation catalog are **Implemented** and **Verified**. The broader authoritative multi-scenario release remains **Planned**.
 - Database head: `9d72e4a6c1f8`, adding pgvector-backed versioned knowledge chunks and persisted agent source citations. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor/role identities; the default console identity is the seeded Alpha approver. This is not production authentication.
@@ -43,7 +46,7 @@ Last updated: 2026-11-11
 - Model runtime: `LLM_PROVIDER=scripted` by default; `openai` is opt-in and requires `OPENAI_API_KEY`. Provider pricing rates default to zero and must be configured for meaningful cost estimates.
 - Retrieval runtime: PostgreSQL stores generated English search vectors and 96-dimensional local deterministic embeddings. All filters are tenant/effective-date scoped, and every model-facing result is marked untrusted data with instructions forbidden.
 - Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
-- Task sequencing: the grounded-retrieval request intentionally superseded the previously recorded duplicate-webhook next task; that scenario is restored below as the exact next task.
+- Task sequencing: the scenario-catalog request intentionally broadened the planned scenario set. The catalog is now complete, and the authoritative duplicate-webhook vertical slice remains the exact next task.
 
 ## Current Commands
 
@@ -246,6 +249,24 @@ make seed && make smoke
 
 The focused PostgreSQL retrieval suite passed 2 tests and exercised two-tenant filtering, effective-date selection, content-hash replay/conflict, lexical and semantic-only matching, structured active-policy conflicts, prompt-injection containment, metadata filtering, and honest no-result behavior. No external embedding or model request was made.
 
+Scenario-catalog verification executed on 2026-11-11:
+
+```bash
+pytest tests/test_scenario_catalog.py tests/test_simulator_faults.py \
+  tests/integration/test_scenario_engine.py
+# 7 passed in 1.75s. Every catalog entry passed strict schema checks, repeated
+# seeded fault-plan comparison, and authenticated start/inspect integration tests.
+
+make verify
+# Ruff, ESLint, Ruff format, and Prettier passed.
+# Pytest: 49 passed, 1 skipped in 7.97s; the skipped test was the opt-in live
+# OpenAI compatibility test. Vitest: 4 passed in 2 files.
+# TypeScript checking and Vite production build passed (38 modules transformed).
+
+make e2e
+# Playwright Chromium: 1 passed in 2.7s through the real Compose stack.
+```
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
@@ -254,7 +275,7 @@ The focused PostgreSQL retrieval suite passed 2 tests and exercised two-tenant f
 - The API process currently hosts the coordinator. Production deployment still needs a dedicated worker identity/tenant-discovery design, although checkpoint and lease semantics are already durable.
 - SSE clients receive current projections but do not yet implement resumable event IDs; reconnect falls back to a fresh detail read.
 - Scenario-launch correlation is durable and idempotent for normal replay, but simultaneous first submissions with the same new key are not covered by a dedicated concurrency test.
-- The implemented prompts and deterministic action compiler support only payment-captured/order-missing; the remaining incident scenarios need their own versioned schemas/prompts and deterministic compilers.
+- The 21 newly added non-baseline scenarios are declarative evaluation fixtures: they validate contracts, seeded fault plans, and evaluation targets but do not yet materialize every domain state or run end-to-end workflows. Prompts and the deterministic action compiler still support only payment-captured/order-missing; future support must remain family/capability-driven rather than tuned to scenario IDs.
 - OpenAI compatibility is covered by mocked HTTP tests. The opt-in live-model test was not executed because no API key was supplied.
 - Estimated model cost is only as accurate as the deployment-provided input/output rates; defaults are deliberately zero.
 - The deterministic local embedding is a repeatable credential-free baseline, not a production-quality semantic embedding model. Recall/quality evaluation and a production embedding provider remain future work.
@@ -269,7 +290,7 @@ Implement the duplicate-webhook scenario end to end through the scenario catalog
 
 ## Completion Criteria for the Next Task
 
-- A versioned duplicate-webhook YAML scenario declares initial state, duplicate delivery fault, required/forbidden actions, invariants, and execution limits.
+- Promote the existing `duplicate_webhook_easy` definition from declarative evaluation fixture to an authoritative simulator adapter without adding scenario-ID-specific branching.
 - The provider-neutral workflow investigates duplicate receipts and applies at most one intended business effect using existing tenant, permission, policy, audit, and idempotency boundaries.
 - Independent verification reads authoritative simulator state and proves both duplicate observability and single-effect convergence.
 - Operations projections and the console accurately render the new scenario without exposing private reasoning.

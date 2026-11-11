@@ -1,0 +1,26 @@
+schema_version: "1.0"
+id: payment_captured_order_missing_stale_read
+version: 1
+family: payment_captured_order_missing
+difficulty: medium
+execution_mode: declarative
+title: Captured payment and stale order lookup
+description: Payment is captured, the order is absent, and the first two order reads are stale.
+initial_state: {payment: {status: captured, capture_count: 1}, orders: []}
+triggering_event: {operation: order.query, payload: {lookup: by_payment}}
+injected_faults:
+  - {type: stale_read, operation: order.query, occurrence: 1, probability: 1.0, parameters: {stale_reads_min: 2, stale_reads_max: 2}}
+expected_final_state: {payment_status: captured, capture_count: 1, active_order_count: 1}
+required_actions:
+  - {action: query_payment, reason: Confirm capture from the payment authority.}
+  - {action: find_order_by_payment, reason: Repeat bounded order reads until the absence is current.}
+  - {action: create_order, reason: Create one idempotent replacement order.}
+forbidden_actions:
+  - {action: capture_payment, reason: A second capture would duplicate the charge.}
+  - {action: create_duplicate_order, reason: Recovery permits only one active order.}
+business_invariants:
+  - {code: PAYMENT_CAPTURED_ONCE, description: Exactly one capture remains recorded.}
+  - {code: PAYMENT_SINGLE_ACTIVE_ORDER, description: At most one active order references the payment.}
+  - {code: TENANT_ISOLATION, description: All reads and writes remain tenant scoped.}
+approval_requirements: {required: false, actions: [], rationale: Idempotent order recovery is non-financial.}
+limits: {max_cost_usd: "0.15", max_latency_ms: 15000, max_tool_calls: 10}

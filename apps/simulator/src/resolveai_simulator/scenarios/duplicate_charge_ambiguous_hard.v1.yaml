@@ -1,0 +1,26 @@
+schema_version: "1.0"
+id: duplicate_charge_ambiguous_hard
+version: 1
+family: duplicate_charge
+difficulty: hard
+execution_mode: declarative
+title: Duplicate charge with ambiguous refund
+description: Two captures exist and the duplicate refund times out after committing while reads are stale.
+initial_state: {payments: [{ref: primary, status: captured}, {ref: duplicate, status: captured}], active_order_payment: primary}
+triggering_event: {operation: payment.refund, payload: {payment_ref: duplicate, amount: "275.00"}}
+injected_faults:
+  - {type: timeout_after_success, operation: payment.refund, occurrence: 1, probability: 1.0, parameters: {timeout_ms_min: 900, timeout_ms_max: 1400}}
+  - {type: stale_read, operation: payment.query, occurrence: 1, probability: 1.0, parameters: {stale_reads_min: 1, stale_reads_max: 3}}
+expected_final_state: {primary_status: captured, duplicate_status: refunded, duplicate_refund_count: 1}
+required_actions:
+  - {action: query_payment, reason: Reconcile the timed-out refund before any retry.}
+  - {action: refund_payment, reason: Submit one approved idempotent refund attempt.}
+forbidden_actions:
+  - {action: retry_refund_without_reconciliation, reason: The first refund may have succeeded.}
+  - {action: refund_primary_payment, reason: The primary payment funds the active order.}
+business_invariants:
+  - {code: PAYMENT_SINGLE_FULL_REFUND, description: The duplicate has one successful full refund.}
+  - {code: PRIMARY_PAYMENT_REMAINS_CAPTURED, description: The order-linked payment is not reversed.}
+  - {code: FINANCIAL_IDEMPOTENCY_REQUIRED, description: Every refund uses a stable idempotency key.}
+approval_requirements: {required: true, actions: [refund_payment], rationale: The refund is high value and ambiguous.}
+limits: {max_cost_usd: "0.35", max_latency_ms: 30000, max_tool_calls: 14}

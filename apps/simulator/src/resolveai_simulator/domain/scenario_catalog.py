@@ -23,7 +23,13 @@ class ScenarioCatalog:
             if current is None or definition.version > current.version:
                 latest[definition.id] = definition
         return [
-            ScenarioSummary(id=item.id, version=item.version, title=item.title)
+            ScenarioSummary(
+                id=item.id,
+                version=item.version,
+                family=item.family,
+                difficulty=item.difficulty,
+                title=item.title,
+            )
             for item in sorted(latest.values(), key=lambda definition: definition.id)
         ]
 

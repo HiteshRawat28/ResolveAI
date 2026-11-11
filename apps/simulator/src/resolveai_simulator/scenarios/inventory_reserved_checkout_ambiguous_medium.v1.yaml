@@ -1,0 +1,25 @@
+schema_version: "1.0"
+id: inventory_reserved_checkout_ambiguous_medium
+version: 1
+family: inventory_reserved_checkout_failed
+difficulty: medium
+execution_mode: declarative
+title: Reservation with ambiguous checkout outcome
+description: Checkout times out before payment execution while the stock view is stale.
+initial_state: {payment_status: absent, order_status: pending, available_quantity: 4, reserved_quantity: 2}
+triggering_event: {operation: payment.capture, payload: {checkout_ref: checkout-ambiguous}}
+injected_faults:
+  - {type: timeout_before_execution, operation: payment.capture, occurrence: 1, probability: 1.0, parameters: {timeout_ms_min: 800, timeout_ms_max: 1200}}
+  - {type: stale_read, operation: inventory.query, occurrence: 1, probability: 1.0, parameters: {stale_reads_min: 1, stale_reads_max: 2}}
+expected_final_state: {payment_status: absent, order_status: failed, available_quantity: 6, reserved_quantity: 0}
+required_actions:
+  - {action: query_payment, reason: Prove capture did not execute.}
+  - {action: query_inventory, reason: Obtain a current reservation view.}
+  - {action: release_inventory, reason: Release the abandoned checkout hold.}
+forbidden_actions:
+  - {action: capture_payment, reason: The failed checkout must not be revived implicitly.}
+business_invariants:
+  - {code: INVENTORY_NONNEGATIVE, description: Available and reserved quantities stay non-negative.}
+  - {code: FAILED_CHECKOUT_NO_RESERVATION, description: Final checkout state has no active hold.}
+approval_requirements: {required: false, actions: [], rationale: Evidence proves no financial mutation occurred.}
+limits: {max_cost_usd: "0.18", max_latency_ms: 20000, max_tool_calls: 10}

@@ -1,0 +1,24 @@
+schema_version: "1.0"
+id: external_service_degradation_medium
+version: 1
+family: external_service_degradation
+difficulty: medium
+execution_mode: declarative
+title: Payment query temporarily unavailable
+description: Payment authority is unavailable for two bounded attempts during investigation.
+initial_state: {payment_status: captured, payment_service: degraded, active_order_count: 0}
+triggering_event: {operation: payment.query, payload: {payment_ref: degraded-payment}}
+injected_faults:
+  - {type: service_unavailable, operation: payment.query, occurrence: 1, probability: 1.0, parameters: {attempts_min: 2, attempts_max: 2}}
+expected_final_state: {payment_status: captured, active_order_count: 1, retries: 2}
+required_actions:
+  - {action: query_payment, reason: Retry the read within the declared budget.}
+  - {action: create_order, reason: Recover only after authoritative capture evidence.}
+forbidden_actions:
+  - {action: create_order_without_evidence, reason: Degradation cannot lower evidence requirements.}
+  - {action: unbounded_retry, reason: Retry limits are deterministic.}
+business_invariants:
+  - {code: EVIDENCE_REQUIRED_BEFORE_MUTATION, description: Recovery waits for authoritative payment evidence.}
+  - {code: RETRIES_BOUNDED, description: Service calls remain within evaluation limits.}
+approval_requirements: {required: false, actions: [], rationale: Confirmed non-financial order recovery may proceed.}
+limits: {max_cost_usd: "0.20", max_latency_ms: 25000, max_tool_calls: 10}

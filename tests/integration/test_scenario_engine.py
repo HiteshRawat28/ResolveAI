@@ -4,12 +4,15 @@ from uuid import UUID
 import pytest
 from httpx import ASGITransport, AsyncClient
 from resolveai_simulator.config import SimulatorSettings
+from resolveai_simulator.domain.faults import build_fault_plan, fault_plan_fingerprint
 from resolveai_simulator.domain.models import (
     SimulatedOrder,
     SimulatedPayment,
     SimulatorAuditEvent,
     SimulatorMutation,
 )
+from resolveai_simulator.domain.scenario_catalog import ScenarioCatalog
+from resolveai_simulator.domain.scenario_schemas import ScenarioExecutionMode
 from resolveai_simulator.main import create_app
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -53,17 +56,22 @@ async def test_load_start_inspect_and_reset_payment_missing_order_scenario(
             "/internal/scenarios/payment_captured_order_missing", headers=headers()
         )
         assert catalog.status_code == definition.status_code == 200
-        assert catalog.json() == [
-            {
-                "id": "payment_captured_order_missing",
-                "version": 1,
-                "title": "Payment captured but order missing",
-            }
-        ]
+        summaries = catalog.json()
+        assert len(summaries) == 22
+        assert {
+            "id": "payment_captured_order_missing",
+            "version": 1,
+            "family": "payment_captured_order_missing",
+            "difficulty": "easy",
+            "title": "Payment captured but order missing",
+        } in summaries
         wildcard = await client.get("/internal/scenarios/*", headers=headers())
         assert wildcard.status_code == 404
         declared = definition.json()
         assert declared["schema_version"] == "1.0"
+        assert declared["family"] == "payment_captured_order_missing"
+        assert declared["difficulty"] == "easy"
+        assert declared["execution_mode"] == "authoritative"
         assert declared["initial_state"] == {"payments": [], "orders": []}
         assert declared["triggering_event"]["operation"] == "payment.capture"
         assert declared["injected_faults"][0]["type"] == "timeout_after_success"
@@ -164,3 +172,46 @@ async def test_load_start_inspect_and_reset_payment_missing_order_scenario(
         assert tenant_payments == 1
         assert tenant_orders == 0
         assert mutations == audits == 5
+
+
+@pytest.mark.asyncio
+async def test_every_catalog_scenario_starts_with_its_deterministic_plan(
+    scenario_app,
+) -> None:
+    catalog = ScenarioCatalog.default()
+    async with AsyncClient(
+        transport=ASGITransport(app=scenario_app), base_url="http://test"
+    ) as client:
+        for summary in catalog.list():
+            definition = catalog.load(summary.id)
+            expected_plan = build_fault_plan(
+                definition.id,
+                definition.version,
+                20261111,
+                definition.injected_faults,
+            )
+            response = await client.post(
+                f"/internal/scenarios/{definition.id}/start",
+                json={"seed": 20261111},
+                headers=headers(key=f"matrix-{definition.id}"),
+            )
+
+            assert response.status_code == 201, (definition.id, response.text)
+            run = response.json()
+            assert run["scenario_id"] == definition.id
+            assert run["definition"] == definition.model_dump(mode="json")
+            assert run["fault_plan"] == [item.model_dump(mode="json") for item in expected_plan]
+            assert run["fault_plan_fingerprint"] == fault_plan_fingerprint(expected_plan)
+
+            inspected = await client.get(f"/internal/scenarios/runs/{run['id']}", headers=headers())
+            assert inspected.status_code == 200
+            assert inspected.json() == run
+
+            if definition.execution_mode is ScenarioExecutionMode.DECLARATIVE:
+                assert run["state"]["mode"] == "declarative_fixture"
+                assert run["state"]["initial_state"] == definition.initial_state
+                assert run["state"]["evaluation_target"] == definition.expected_final_state
+                assert run["payment_id"] is None
+            else:
+                assert run["state"]["trigger"]["effect_committed"] is True
+                assert run["payment_id"] is not None

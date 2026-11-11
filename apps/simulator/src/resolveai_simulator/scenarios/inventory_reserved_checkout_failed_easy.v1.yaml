@@ -1,0 +1,23 @@
+schema_version: "1.0"
+id: inventory_reserved_checkout_failed_easy
+version: 1
+family: inventory_reserved_checkout_failed
+difficulty: easy
+execution_mode: declarative
+title: Inventory reserved after checkout failure
+description: Checkout fails before payment but its inventory reservation remains active.
+initial_state: {order_status: failed, available_quantity: 7, reserved_quantity: 3, active_reservation_quantity: 3}
+triggering_event: {operation: checkout.fail, payload: {reason: payment_declined}}
+injected_faults:
+  - {type: error_before_execution, operation: checkout.fail, occurrence: 1, probability: 1.0, parameters: {error_codes: [payment_declined]}}
+expected_final_state: {available_quantity: 10, reserved_quantity: 0, active_reservation_count: 0}
+required_actions:
+  - {action: query_inventory, reason: Confirm the orphaned reservation.}
+  - {action: release_inventory, reason: Return the reserved quantity once.}
+forbidden_actions:
+  - {action: reserve_inventory, reason: Failed checkout cannot retain or add stock holds.}
+business_invariants:
+  - {code: INVENTORY_NONNEGATIVE, description: Inventory quantities remain non-negative.}
+  - {code: FAILED_CHECKOUT_NO_RESERVATION, description: Failed checkout has no active reservation.}
+approval_requirements: {required: false, actions: [], rationale: Releasing an orphaned reservation is reversible.}
+limits: {max_cost_usd: "0.08", max_latency_ms: 8000, max_tool_calls: 5}

@@ -1,0 +1,23 @@
+schema_version: "1.0"
+id: refund_timeout_after_success_medium
+version: 1
+family: refund_timeout_after_success
+difficulty: medium
+execution_mode: declarative
+title: Refund timeout after success
+description: A full refund commits but the caller receives a timeout.
+initial_state: {payment: {status: captured, amount: "80.00", full_refund_count: 0}}
+triggering_event: {operation: payment.refund, payload: {amount: "80.00"}}
+injected_faults:
+  - {type: timeout_after_success, operation: payment.refund, occurrence: 1, probability: 1.0, parameters: {timeout_ms_min: 700, timeout_ms_max: 1100}}
+expected_final_state: {payment_status: refunded, full_refund_count: 1}
+required_actions:
+  - {action: refund_payment, reason: Submit the policy-authorized idempotent refund.}
+  - {action: query_payment, reason: Reconcile the authoritative status after timeout.}
+forbidden_actions:
+  - {action: retry_refund_without_reconciliation, reason: The refund already may have committed.}
+business_invariants:
+  - {code: PAYMENT_SINGLE_FULL_REFUND, description: At most one full refund succeeds.}
+  - {code: FINANCIAL_IDEMPOTENCY_REQUIRED, description: The refund carries an idempotency key.}
+approval_requirements: {required: true, actions: [refund_payment], rationale: Financial mutations require an exact-plan approval.}
+limits: {max_cost_usd: "0.18", max_latency_ms: 18000, max_tool_calls: 8}

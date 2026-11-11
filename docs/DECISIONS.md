@@ -410,6 +410,28 @@ Hash normalized document and chunk content with SHA-256. Replaying identical sou
 - Conflicting active refund policies are surfaced as structured conflicts and must be resolved deterministically before action.
 - Retrieved prompt injection remains visible as evidence but has no executable or policy authority.
 
+## ADR-020: Separate Evaluation Definitions from Authoritative Scenario Adapters
+
+- **Status:** Accepted
+- **Date:** 2026-11-11
+
+### Context
+
+The evaluation catalog must cover a broad, difficult incident matrix before every domain-specific remediation workflow exists. Treating a YAML definition as executable code or pretending that arbitrary initial-state JSON created authoritative business records would weaken simulator truthfulness. Branching on scenario IDs would also encourage prompt and runtime tuning to individual tests.
+
+### Decision
+
+Require each strict scenario definition to declare a typed `authoritative` or `declarative` execution mode. Authoritative mode may invoke only a registered typed operation adapter and currently supports `payment.capture`. Declarative mode persists the immutable definition, initial-state snapshot, deterministic seeded fault effects, and expected evaluation target in the tenant-scoped audited run without creating unsupported business records.
+
+Select behavior from execution mode and typed operation, never from scenario ID. Keep prompts independent of the catalog. Validate non-empty expected state, required and forbidden actions, invariants, approval requirements, and evaluation limits for both modes. Run every definition through the authenticated simulator start/inspect API in tests.
+
+### Consequences
+
+- The 22-case catalog is usable for deterministic evaluation design without falsely claiming 22 end-to-end remediation workflows.
+- Adding an authoritative scenario requires a domain-owned adapter and authoritative state assertions; changing YAML alone cannot grant mutation capability.
+- Scenario-specific prompt branches remain prohibited.
+- Declarative runs are durable and auditable but do not prove the expected final state was achieved; workflow support remains explicit in `BUILD_STATE.md`.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:

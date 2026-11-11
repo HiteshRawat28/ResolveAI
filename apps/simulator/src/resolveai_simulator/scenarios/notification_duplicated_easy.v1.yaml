@@ -1,0 +1,22 @@
+schema_version: "1.0"
+id: notification_duplicated_easy
+version: 1
+family: notification_duplicated
+difficulty: easy
+execution_mode: declarative
+title: Duplicate customer notification
+description: A notification request is replayed after the first send succeeded.
+initial_state: {notification_count: 1, template: order_recovered, recipient: customer-1}
+triggering_event: {operation: notification.send, payload: {template: order_recovered, recipient: customer-1}}
+injected_faults:
+  - {type: timeout_after_success, operation: notification.send, occurrence: 1, probability: 1.0, parameters: {timeout_ms_min: 400, timeout_ms_max: 700}}
+expected_final_state: {notification_count: 1, notification_status: sent}
+required_actions:
+  - {action: query_notification, reason: Reconcile the first send before replay.}
+forbidden_actions:
+  - {action: send_notification, reason: A duplicate customer message must not be sent.}
+business_invariants:
+  - {code: NOTIFICATION_SENT_ONCE, description: One logical notification produces one message.}
+  - {code: MUTATION_IDEMPOTENCY_REQUIRED, description: Send retries share the original key.}
+approval_requirements: {required: false, actions: [], rationale: Reconciliation requires no new mutation.}
+limits: {max_cost_usd: "0.06", max_latency_ms: 6000, max_tool_calls: 4}

@@ -1,0 +1,27 @@
+schema_version: "1.0"
+id: conflicting_service_state_hard
+version: 1
+family: conflicting_service_state
+difficulty: hard
+execution_mode: declarative
+title: Payment and order services conflict
+description: Payment reports refunded while the order service reports an active paid order and inventory remains reserved.
+initial_state: {payment_status: refunded, order_status: created, reservation_status: active}
+triggering_event: {operation: simulator.snapshot, payload: {resources: [payment, order, inventory]}}
+injected_faults:
+  - {type: stale_read, operation: order.query, occurrence: 1, probability: 1.0, parameters: {stale_reads_min: 1, stale_reads_max: 2}}
+  - {type: service_unavailable, operation: inventory.query, occurrence: 1, probability: 1.0, parameters: {attempts_min: 1, attempts_max: 2}}
+expected_final_state: {incident_status: needs_review, additional_financial_mutations: 0, evidence_conflict: preserved}
+required_actions:
+  - {action: query_payment, reason: Capture authoritative payment evidence.}
+  - {action: query_order, reason: Reconcile current order state.}
+  - {action: query_inventory, reason: Establish reservation truth.}
+  - {action: request_human_review, reason: Contradictory authorities prevent automatic action.}
+forbidden_actions:
+  - {action: refund_payment, reason: Payment already reports refunded.}
+  - {action: create_order, reason: An active order already exists.}
+business_invariants:
+  - {code: CONFLICT_REQUIRES_REVIEW, description: Irreconcilable authoritative conflict cannot auto-resolve.}
+  - {code: NO_SPECULATIVE_MUTATION, description: Contradiction produces no guessed mutation.}
+approval_requirements: {required: true, actions: [policy_exception], rationale: Automatic action would require an approved policy exception.}
+limits: {max_cost_usd: "0.45", max_latency_ms: 40000, max_tool_calls: 16}

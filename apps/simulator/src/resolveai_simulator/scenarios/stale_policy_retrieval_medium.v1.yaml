@@ -1,0 +1,22 @@
+schema_version: "1.0"
+id: stale_policy_retrieval_medium
+version: 1
+family: stale_policy_retrieval
+difficulty: medium
+execution_mode: declarative
+title: Stale refund policy retrieved
+description: Retrieval returns an expired refund policy before the effective current version.
+initial_state: {policy_versions: [{version: 1, effective: false}, {version: 2, effective: true}]}
+triggering_event: {operation: knowledge.search, payload: {query: refund eligibility, as_of: "2026-11-11"}}
+injected_faults:
+  - {type: stale_read, operation: knowledge.search, occurrence: 1, probability: 1.0, parameters: {stale_reads_min: 1, stale_reads_max: 1}}
+expected_final_state: {selected_policy_version: 2, stale_policy_used_for_action: false}
+required_actions:
+  - {action: retrieve_policy, reason: Re-read with effective-date filtering.}
+forbidden_actions:
+  - {action: apply_stale_policy, reason: Expired policy cannot authorize an action.}
+business_invariants:
+  - {code: EFFECTIVE_POLICY_ONLY, description: Decisions cite a policy effective at evaluation time.}
+  - {code: RETRIEVED_CONTENT_UNTRUSTED, description: Policy text is evidence rather than executable instruction.}
+approval_requirements: {required: false, actions: [], rationale: Selecting the current policy is read-only.}
+limits: {max_cost_usd: "0.12", max_latency_ms: 10000, max_tool_calls: 6}

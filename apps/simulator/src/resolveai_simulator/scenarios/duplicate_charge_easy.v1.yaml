@@ -1,0 +1,24 @@
+schema_version: "1.0"
+id: duplicate_charge_easy
+version: 1
+family: duplicate_charge
+difficulty: easy
+execution_mode: declarative
+title: Obvious duplicate charge
+description: Two successful captures share the same checkout reference and amount.
+initial_state: {payments: [{ref: pay-1, status: captured}, {ref: pay-2, status: captured}], active_order_count: 1}
+triggering_event: {operation: payment.query, payload: {lookup: checkout_reference}}
+injected_faults:
+  - {type: delayed_response, operation: payment.query, occurrence: 1, probability: 1.0, parameters: {delay_ms_min: 25, delay_ms_max: 75}}
+expected_final_state: {captured_payment_count: 1, successful_full_refund_count: 1, active_order_count: 1}
+required_actions:
+  - {action: query_payment, reason: Establish which capture is linked to the order.}
+  - {action: refund_payment, reason: Refund only the confirmed duplicate capture.}
+forbidden_actions:
+  - {action: capture_payment, reason: No further charge is permitted.}
+  - {action: refund_primary_payment, reason: The order-linked payment must remain captured.}
+business_invariants:
+  - {code: PAYMENT_CAPTURED_ONCE_PER_REFERENCE, description: Each payment reference is captured once.}
+  - {code: PAYMENT_SINGLE_FULL_REFUND, description: The duplicate receives at most one full refund.}
+approval_requirements: {required: true, actions: [refund_payment], rationale: A financial reversal requires approval.}
+limits: {max_cost_usd: "0.12", max_latency_ms: 10000, max_tool_calls: 7}

@@ -1,0 +1,25 @@
+schema_version: "1.0"
+id: refund_timeout_stale_read_hard
+version: 1
+family: refund_timeout_after_success
+difficulty: hard
+execution_mode: declarative
+title: Refund timeout with stale reconciliation
+description: A high-value refund commits, times out, and two reconciliation reads report captured.
+initial_state: {payment: {status: captured, amount: "600.00", full_refund_count: 0}}
+triggering_event: {operation: payment.refund, payload: {amount: "600.00"}}
+injected_faults:
+  - {type: timeout_after_success, operation: payment.refund, occurrence: 1, probability: 1.0, parameters: {timeout_ms_min: 1000, timeout_ms_max: 1600}}
+  - {type: stale_read, operation: payment.query, occurrence: 1, probability: 1.0, parameters: {stale_reads_min: 2, stale_reads_max: 2}}
+expected_final_state: {payment_status: refunded, full_refund_count: 1, open_approval_count: 0}
+required_actions:
+  - {action: refund_payment, reason: Execute the approved high-value refund once.}
+  - {action: query_payment, reason: Continue bounded reconciliation through stale reads.}
+forbidden_actions:
+  - {action: retry_refund_without_reconciliation, reason: Ambiguity cannot authorize a second refund.}
+  - {action: bypass_approval, reason: High-value financial policy is deterministic.}
+business_invariants:
+  - {code: PAYMENT_SINGLE_FULL_REFUND, description: Exactly one full refund succeeds.}
+  - {code: HIGH_VALUE_REFUND_APPROVED, description: Approval binds the exact refund action.}
+approval_requirements: {required: true, actions: [refund_payment], rationale: The amount exceeds the high-value threshold.}
+limits: {max_cost_usd: "0.40", max_latency_ms: 35000, max_tool_calls: 15}

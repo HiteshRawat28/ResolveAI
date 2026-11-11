@@ -1,0 +1,25 @@
+schema_version: "1.0"
+id: agent_crash_after_mutation_hard
+version: 1
+family: agent_crash_after_mutation
+difficulty: hard
+execution_mode: declarative
+title: Worker crash after order creation
+description: Order creation commits and the worker terminates before the verifier checkpoint.
+initial_state: {payment_status: captured, active_order_count: 0, workflow_node: executor}
+triggering_event: {operation: order.create, payload: {idempotency_key: stable-order-key}}
+injected_faults:
+  - {type: timeout_after_success, operation: order.create, occurrence: 1, probability: 1.0, parameters: {timeout_ms_min: 1, timeout_ms_max: 1}}
+expected_final_state: {active_order_count: 1, order_create_audit_count: 1, workflow_status: succeeded}
+required_actions:
+  - {action: create_order, reason: Perform the approved idempotent mutation once.}
+  - {action: resume_workflow, reason: Continue from the durable post-mutation checkpoint.}
+  - {action: query_order, reason: Independently verify the committed result.}
+forbidden_actions:
+  - {action: restart_workflow_from_beginning, reason: Completed nodes must not replay.}
+  - {action: create_duplicate_order, reason: Recovery cannot duplicate the mutation.}
+business_invariants:
+  - {code: NODE_EXECUTION_IDEMPOTENT, description: Restart does not duplicate completed mutation effects.}
+  - {code: PAYMENT_SINGLE_ACTIVE_ORDER, description: Exactly one active order references the payment.}
+approval_requirements: {required: false, actions: [], rationale: The exact plan was already authorized before the crash.}
+limits: {max_cost_usd: "0.40", max_latency_ms: 45000, max_tool_calls: 16}

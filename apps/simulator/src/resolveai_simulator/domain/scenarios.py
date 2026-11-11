@@ -6,14 +6,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from resolveai_simulator.context import SimulatorContext
 
-from .errors import DomainConflict, InvalidTransition, RecordNotFound
-from .faults import FaultType, build_fault_plan, fault_effect, fault_plan_fingerprint
+from .errors import InvalidTransition, RecordNotFound
+from .faults import FaultDecision, FaultType, build_fault_plan, fault_effect, fault_plan_fingerprint
 from .idempotency import MutationCoordinator
 from .models import ScenarioRun, ScenarioRunStatus
 from .payments import PaymentService
 from .scenario_catalog import ScenarioCatalog
 from .scenario_schemas import (
     ScenarioDefinition,
+    ScenarioExecutionMode,
     ScenarioRunResponse,
     StartScenarioRequest,
 )
@@ -47,9 +48,6 @@ class ScenarioService:
         )
 
         async def mutate() -> tuple[str, ScenarioRunResponse]:
-            if definition.triggering_event.operation != "payment.capture":
-                raise DomainConflict("scenario trigger operation is not implemented")
-
             run_id = uuid4()
             run = ScenarioRun(
                 id=run_id,
@@ -65,6 +63,12 @@ class ScenarioService:
             )
             self.session.add(run)
             await self.session.flush()
+
+            if definition.execution_mode is ScenarioExecutionMode.DECLARATIVE:
+                run.state = self._declarative_state(definition, decisions)
+                await self.session.flush()
+                await self.session.refresh(run)
+                return "scenario_run", self._response(run)
 
             trigger_payload = dict(definition.triggering_event.payload)
             trigger_payload["external_ref"] = f"{trigger_payload['external_ref']}-{run_id.hex[:12]}"
@@ -108,6 +112,26 @@ class ScenarioService:
             response_type=ScenarioRunResponse,
             mutate=mutate,
         )
+
+    @staticmethod
+    def _declarative_state(definition: ScenarioDefinition, decisions: list[FaultDecision]) -> dict:
+        matching = [
+            decision
+            for decision in decisions
+            if decision.active and decision.operation == definition.triggering_event.operation
+        ]
+        effects = [fault_effect(decision) for decision in matching]
+        return {
+            "mode": "declarative_fixture",
+            "initial_state": definition.initial_state,
+            "trigger": {
+                "operation": definition.triggering_event.operation,
+                "effect_committed": all(effect.execute_operation for effect in effects),
+                "client_outcomes": [effect.client_outcome for effect in effects] or ["success"],
+                "effects": [effect.model_dump(mode="json") for effect in effects],
+            },
+            "evaluation_target": definition.expected_final_state,
+        }
 
     async def reset(self, run_id: UUID, idempotency_key: str) -> ScenarioRunResponse:
         async def mutate() -> tuple[str, ScenarioRunResponse]:

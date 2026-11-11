@@ -1,6 +1,9 @@
 schema_version: "1.0"
 id: payment_captured_order_missing
 version: 1
+family: payment_captured_order_missing
+difficulty: easy
+execution_mode: authoritative
 title: Payment captured but order missing
 description: A payment capture commits, the caller observes a timeout, and no order is created.
 initial_state:

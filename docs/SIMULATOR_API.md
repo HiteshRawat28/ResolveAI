@@ -2,7 +2,7 @@
 
 ## Status
 
-The deterministic simulator API and first versioned fault scenario are **Implemented**. The endpoints below are described by the generated OpenAPI document at `http://localhost:8001/openapi.json` and the interactive documentation at `http://localhost:8001/docs`.
+The deterministic simulator API, 22-definition evaluation catalog, and first authoritative versioned fault scenario are **Implemented**. The endpoints below are described by the generated OpenAPI document at `http://localhost:8001/openapi.json` and the interactive documentation at `http://localhost:8001/docs`.
 
 ## Authentication and Tenant Context
 
@@ -55,11 +55,13 @@ Webhook destinations must use the inert `simulator://` scheme. The current imple
 
 ## Scenario Contract
 
-Scenario definitions are packaged, versioned YAML files validated by strict Pydantic schemas. Each definition declares initial state, a triggering event, injected faults, expected final state, required and forbidden actions, business invariants, approval requirements, and cost/latency/tool-call limits. Invalid or unknown fields fail loading rather than being ignored.
+Scenario definitions are packaged, versioned YAML files validated by strict Pydantic schemas. Each definition declares its family, easy/medium/hard difficulty, execution mode, initial state, triggering event, injected faults, expected final state, required and forbidden actions, business invariants, approval requirements, and cost/latency/tool-call limits. Invalid or unknown fields fail loading rather than being ignored. Action and invariant duplicates, required/forbidden overlap, inconsistent approvals, empty evaluation contracts, and invalid limits also fail validation.
 
 `POST /internal/scenarios/{scenario_id}/start` accepts `{"seed": <signed-64-bit-integer>}` and requires an idempotency key. It persists the exact definition snapshot, concrete fault plan, plan fingerprint, authoritative resource identifiers, and observed trigger outcome. The seed, scenario ID, version, operation, occurrence, and fault parameters are hashed to produce a reproducible plan without process-global random state.
 
-The fault vocabulary is `error_before_execution`, `timeout_before_execution`, `timeout_after_success`, `malformed_response`, `delayed_response`, `duplicate_webhook`, `stale_read`, and `service_unavailable`. Each seeded decision translates to a typed execution-effect contract: whether the operation executes, the client-visible outcome, delay, duplicate count, stale-read count, unavailable-attempt count, and safe error/malformed-response classification as applicable. An operation is affected only when its explicit scenario adapter consumes that contract. The first implemented adapter applies `timeout_after_success` to `payment.capture`; the capture commits exactly once, the simulated caller observes a timeout, and no order is created.
+The fault vocabulary is `error_before_execution`, `timeout_before_execution`, `timeout_after_success`, `malformed_response`, `delayed_response`, `duplicate_webhook`, `stale_read`, and `service_unavailable`. Each seeded decision translates to a typed execution-effect contract: whether the operation executes, the client-visible outcome, delay, duplicate count, stale-read count, unavailable-attempt count, and safe error/malformed-response classification as applicable. An operation is affected only when its explicit scenario adapter consumes that contract. The first implemented authoritative adapter applies `timeout_after_success` to `payment.capture`; the capture commits exactly once, the simulated caller observes a timeout, and no order is created.
+
+Definitions without a complete domain adapter use explicit `declarative` mode. Their start operation persists the exact initial state, matching trigger effects, and expected evaluation target but creates no unsupported business records. This distinction prevents the catalog from overstating end-to-end implementation. See `SCENARIO_CATALOG.md` for the full 22-scenario matrix.
 
 Reset deletes only resources explicitly owned by the tenant-scoped scenario run through the responsible domain service, then marks the run `reset`. Reset is itself idempotent and audited. A second reset under another key returns `409 invalid_transition`; another tenant receives `404` for the run identifier.
 

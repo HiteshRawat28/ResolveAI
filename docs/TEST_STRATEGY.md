@@ -23,6 +23,8 @@ Fast deterministic tests for:
 
 Model calls are replaced with fixed structured fixtures at this layer. Tests cover invalid, adversarial, and incomplete outputs as well as valid ones.
 
+The scenario-catalog unit matrix loads every packaged YAML definition through the strict Pydantic schema, checks filename/ID/version agreement, complete family coverage, easy/medium/hard distribution, non-empty expected states/actions/invariants/limits, and deterministic fault-plan equality for a fixed seed. No prompt fixture is keyed by scenario ID.
+
 ### Component/integration tests
 
 Run real repositories and application services against the canonical test database strategy selected by the persistence ADR. These tests cover:
@@ -98,6 +100,8 @@ Inject lying or stale executor results and confirm they cannot resolve an incide
 Exact scenario-specific remediation rules will be added with their domain implementation.
 
 The implemented `payment_captured_order_missing` setup test starts the same scenario twice with seed `7319`, asserts identical concrete plans and fingerprints, and verifies authoritative PostgreSQL state: each trigger produced exactly one captured payment and no order. It also verifies start/reset idempotency, cross-tenant run hiding, scoped cleanup, and mutation/audit cardinality. Fault unit coverage includes all eight declared fault types and confirms a changed seed changes at least one concrete decision.
+
+The catalog integration matrix additionally starts and inspects all 22 scenarios through the authenticated simulator API against PostgreSQL. Each persisted definition, seeded plan, and fingerprint must equal an independently derived value. Declarative scenarios must expose their exact initial state and evaluation target while creating no unsupported payment resource; the authoritative payment scenario must expose its committed payment identifier and trigger outcome.
 
 ## Failure and Adversarial Testing
 

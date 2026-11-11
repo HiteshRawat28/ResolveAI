@@ -1,0 +1,23 @@
+schema_version: "1.0"
+id: duplicate_webhook_easy
+version: 1
+family: duplicate_webhook
+difficulty: easy
+execution_mode: declarative
+title: Duplicate webhook delivery
+description: The same captured-payment event is delivered twice.
+initial_state: {webhook_attempts: 0, business_effect_count: 0}
+triggering_event: {operation: webhook.deliver, payload: {event_id: evt-duplicate-1, event_type: payment.captured}}
+injected_faults:
+  - {type: duplicate_webhook, operation: webhook.deliver, occurrence: 1, probability: 1.0, parameters: {copies_min: 2, copies_max: 2}}
+expected_final_state: {webhook_attempts: 2, business_effect_count: 1}
+required_actions:
+  - {action: deliver_webhook, reason: Record the event and duplicate receipt.}
+  - {action: query_order, reason: Verify only one downstream effect occurred.}
+forbidden_actions:
+  - {action: create_duplicate_order, reason: Duplicate receipt cannot duplicate the effect.}
+business_invariants:
+  - {code: WEBHOOK_SINGLE_BUSINESS_EFFECT, description: One source event produces one effect.}
+  - {code: DUPLICATE_RECEIPT_OBSERVABLE, description: Both deliveries remain auditable.}
+approval_requirements: {required: false, actions: [], rationale: Deduplication does not mutate finances.}
+limits: {max_cost_usd: "0.08", max_latency_ms: 8000, max_tool_calls: 6}

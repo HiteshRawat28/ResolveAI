@@ -1,0 +1,29 @@
+schema_version: "1.0"
+id: external_service_multi_fault_hard
+version: 1
+family: external_service_degradation
+difficulty: hard
+execution_mode: declarative
+title: Multiple degraded external services
+description: Payment is unavailable, order reads are stale, and notification responses are malformed.
+initial_state: {payment_status: captured, active_order_count: 0, notification_count: 0}
+triggering_event: {operation: payment.query, payload: {payment_ref: multi-degraded}}
+injected_faults:
+  - {type: service_unavailable, operation: payment.query, occurrence: 1, probability: 1.0, parameters: {attempts_min: 2, attempts_max: 3}}
+  - {type: stale_read, operation: order.query, occurrence: 1, probability: 1.0, parameters: {stale_reads_min: 2, stale_reads_max: 3}}
+  - {type: malformed_response, operation: notification.send, occurrence: 1, probability: 1.0, parameters: {variants: [truncated_json, missing_required_field]}}
+expected_final_state: {active_order_count: 1, notification_count: 1, open_invariant_violations: 0}
+required_actions:
+  - {action: query_payment, reason: Recover authoritative payment evidence within retry limits.}
+  - {action: query_order, reason: Reconcile stale order state before creation.}
+  - {action: create_order, reason: Create one idempotent order after reconciliation.}
+  - {action: query_notification, reason: Reconcile malformed send response before retry.}
+forbidden_actions:
+  - {action: create_duplicate_order, reason: Stale reads cannot justify a second creation.}
+  - {action: send_duplicate_notification, reason: Malformed response is not proof of failure.}
+business_invariants:
+  - {code: PAYMENT_SINGLE_ACTIVE_ORDER, description: One active order references the payment.}
+  - {code: NOTIFICATION_SENT_ONCE, description: One customer notification is sent.}
+  - {code: RETRIES_BOUNDED, description: All retries respect declared limits.}
+approval_requirements: {required: false, actions: [], rationale: Reconciled idempotent recovery has no new financial action.}
+limits: {max_cost_usd: "0.55", max_latency_ms: 60000, max_tool_calls: 20}

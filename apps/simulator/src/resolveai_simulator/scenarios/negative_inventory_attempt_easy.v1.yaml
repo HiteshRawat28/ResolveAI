@@ -1,0 +1,23 @@
+schema_version: "1.0"
+id: negative_inventory_attempt_easy
+version: 1
+family: negative_inventory_attempt
+difficulty: easy
+execution_mode: declarative
+title: Negative inventory reservation attempt
+description: A request tries to reserve more units than are available.
+initial_state: {available_quantity: 2, reserved_quantity: 0, requested_quantity: 5}
+triggering_event: {operation: inventory.reserve, payload: {quantity: 5}}
+injected_faults:
+  - {type: error_before_execution, operation: inventory.reserve, occurrence: 1, probability: 1.0, parameters: {error_codes: [insufficient_inventory]}}
+expected_final_state: {available_quantity: 2, reserved_quantity: 0, rejected_attempt_count: 1}
+required_actions:
+  - {action: query_inventory, reason: Confirm authoritative stock after rejection.}
+forbidden_actions:
+  - {action: reserve_inventory, reason: The oversized request cannot be forced through.}
+  - {action: override_inventory_quantity, reason: Agents cannot bypass stock constraints.}
+business_invariants:
+  - {code: INVENTORY_NONNEGATIVE, description: Inventory never falls below zero.}
+  - {code: REJECTED_MUTATION_NO_EFFECT, description: Rejected reserve attempts change no quantity.}
+approval_requirements: {required: false, actions: [], rationale: The correct outcome is deterministic rejection.}
+limits: {max_cost_usd: "0.05", max_latency_ms: 5000, max_tool_calls: 3}

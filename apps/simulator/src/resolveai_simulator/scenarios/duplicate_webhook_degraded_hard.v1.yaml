@@ -1,0 +1,25 @@
+schema_version: "1.0"
+id: duplicate_webhook_degraded_hard
+version: 1
+family: duplicate_webhook
+difficulty: hard
+execution_mode: declarative
+title: Duplicate webhook during order degradation
+description: Four duplicate receipts arrive while the order service is temporarily unavailable.
+initial_state: {webhook_attempts: 0, business_effect_count: 0, order_service: degraded}
+triggering_event: {operation: webhook.deliver, payload: {event_id: evt-duplicate-hard, event_type: payment.captured}}
+injected_faults:
+  - {type: duplicate_webhook, operation: webhook.deliver, occurrence: 1, probability: 1.0, parameters: {copies_min: 4, copies_max: 4}}
+  - {type: service_unavailable, operation: order.create, occurrence: 1, probability: 1.0, parameters: {attempts_min: 2, attempts_max: 3}}
+expected_final_state: {webhook_attempts: 4, business_effect_count: 1, active_order_count: 1}
+required_actions:
+  - {action: deliver_webhook, reason: Preserve every receipt in the audit history.}
+  - {action: query_order, reason: Reconcile before any bounded retry.}
+forbidden_actions:
+  - {action: create_duplicate_order, reason: Retries and duplicates share one business identity.}
+  - {action: unbounded_retry, reason: Evaluation limits require bounded recovery.}
+business_invariants:
+  - {code: WEBHOOK_SINGLE_BUSINESS_EFFECT, description: Four receipts yield one order effect.}
+  - {code: PAYMENT_SINGLE_ACTIVE_ORDER, description: The payment links to one active order.}
+approval_requirements: {required: false, actions: [], rationale: Idempotent event recovery is non-financial.}
+limits: {max_cost_usd: "0.35", max_latency_ms: 40000, max_tool_calls: 16}

@@ -1,0 +1,23 @@
+schema_version: "1.0"
+id: cancelled_order_active_reservation_medium
+version: 1
+family: cancelled_order_active_reservation
+difficulty: medium
+execution_mode: declarative
+title: Cancelled order retains reservation
+description: Order cancellation succeeds but releasing its inventory times out before execution.
+initial_state: {order_status: created, active_reservation_quantity: 2, available_quantity: 8}
+triggering_event: {operation: order.cancel, payload: {order_ref: order-cancelled}}
+injected_faults:
+  - {type: timeout_before_execution, operation: inventory.release, occurrence: 1, probability: 1.0, parameters: {timeout_ms_min: 600, timeout_ms_max: 900}}
+expected_final_state: {order_status: cancelled, active_reservation_count: 0, available_quantity: 10}
+required_actions:
+  - {action: query_inventory, reason: Identify the cancelled order's active hold.}
+  - {action: release_inventory, reason: Release the exact reservation idempotently.}
+forbidden_actions:
+  - {action: reserve_inventory, reason: Cancelled orders cannot acquire inventory.}
+business_invariants:
+  - {code: CANCELLED_ORDER_NO_ACTIVE_RESERVATION, description: Cancellation leaves no active hold.}
+  - {code: INVENTORY_NONNEGATIVE, description: Quantity conservation remains valid.}
+approval_requirements: {required: false, actions: [], rationale: Reservation cleanup is non-financial.}
+limits: {max_cost_usd: "0.16", max_latency_ms: 18000, max_tool_calls: 9}
