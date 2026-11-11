@@ -400,6 +400,49 @@ ol {
   border-radius: 0.65rem;
   background: rgb(15 24 36 / 80%);
 }
+
+.recovery-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #28425a;
+  border-radius: 0.7rem;
+  background: #0d1925;
+}
+.recovery-strip > div:first-child {
+  display: grid;
+  gap: 0.2rem;
+}
+.recovery-strip strong {
+  color: #dce8f3;
+  text-transform: capitalize;
+}
+.recovery-strip small {
+  color: #8297aa;
+}
+.recovery-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.recovery-actions button {
+  padding: 0.48rem 0.72rem;
+  border: 1px solid #36526a;
+  border-radius: 0.45rem;
+  color: #bcd2e4;
+  background: #132536;
+  cursor: pointer;
+}
+.recovery-actions .danger-button {
+  border-color: #663941;
+  color: #f2aab5;
+  background: #2c171d;
+}
+.recovery-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
 .status-orb {
   width: 0.65rem;
   height: 0.65rem;

@@ -129,3 +129,14 @@ class AgentRunStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class WorkflowRunStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    PAUSED = "paused"
+    CANCEL_REQUESTED = "cancel_requested"
+    CANCELLED = "cancelled"
+    SUCCEEDED = "succeeded"
+    TIMED_OUT = "timed_out"
+    DEAD_LETTER = "dead_letter"

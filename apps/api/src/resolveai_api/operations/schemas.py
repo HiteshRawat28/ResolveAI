@@ -29,6 +29,25 @@ class ScenarioLaunchResponse(StrictModel):
     scenario_run_id: UUID
     payment_id: UUID
     status: str
+    workflow_run_id: UUID
+
+
+class WorkflowRecoveryView(StrictModel):
+    run_id: UUID
+    status: str
+    current_node: str | None
+    next_nodes: list[str]
+    checkpoint_id: str | None
+    attempt_count: int
+    max_attempts: int
+    deadline_at: datetime
+    lease_expires_at: datetime | None
+    last_error_code: str | None
+    replay_count: int
+
+
+class CheckpointReplayRequest(StrictModel):
+    checkpoint_id: str = Field(min_length=1, max_length=100)
 
 
 class WorkflowNodeView(StrictModel):
@@ -52,3 +71,4 @@ class IncidentDetail(StrictModel):
     current_business_state: dict[str, Any]
     before_state: dict[str, Any]
     after_state: dict[str, Any]
+    workflow_recovery: WorkflowRecoveryView | None

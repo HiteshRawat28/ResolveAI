@@ -6,7 +6,14 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from .auth import DemoContext
-from .schemas import IncidentDetail, IncidentSummary, ScenarioLaunchRequest, ScenarioLaunchResponse
+from .schemas import (
+    CheckpointReplayRequest,
+    IncidentDetail,
+    IncidentSummary,
+    ScenarioLaunchRequest,
+    ScenarioLaunchResponse,
+    WorkflowRecoveryView,
+)
 
 router = APIRouter(prefix="/operations", tags=["operations-console"])
 
@@ -61,3 +68,47 @@ async def incident_events(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/incidents/{incident_id}/workflow/checkpoints")
+async def workflow_checkpoints(
+    incident_id: UUID, request: Request, context: DemoContext
+) -> list[dict]:
+    try:
+        return await request.app.state.operations.workflow_checkpoints(context, incident_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail="workflow not found") from error
+
+
+@router.post("/incidents/{incident_id}/workflow/replay")
+async def replay_workflow_checkpoint(
+    incident_id: UUID,
+    body: CheckpointReplayRequest,
+    request: Request,
+    context: DemoContext,
+) -> dict:
+    try:
+        return await request.app.state.operations.replay_checkpoint(
+            context, incident_id, body.checkpoint_id
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail="checkpoint not found") from error
+
+
+@router.post("/incidents/{incident_id}/workflow/{action}", response_model=WorkflowRecoveryView)
+async def control_workflow(
+    incident_id: UUID, action: str, request: Request, context: DemoContext
+) -> WorkflowRecoveryView:
+    try:
+        recovery = await request.app.state.operations.workflow_control(context, incident_id, action)
+        if action in {"resume", "cancel"}:
+            task = asyncio.create_task(
+                request.app.state.workflow_coordinator.execute(context, recovery.run_id)
+            )
+            request.app.state.workflow_tasks.add(task)
+            task.add_done_callback(request.app.state.workflow_tasks.discard)
+        return recovery
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail="workflow not found") from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error

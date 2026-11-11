@@ -62,3 +62,11 @@ The scenario uses exactly eight agent tool calls, matching its declared limit: t
 - A policy denial or approval requirement stops before execution.
 - A failed, ambiguous, or invariant-producing mutation routes to `needs_review`.
 - A failed final verification routes to `needs_review`; only successful verification marks the plan complete and incident resolved.
+
+LangGraph state is persisted with `AsyncPostgresSaver` and synchronous durability after each superstep. Every workflow also has a tenant-scoped `WorkflowRun` control row and tenant-prefixed thread ID. Forced RLS protects both stores. Checkpoint deserialization permits only explicitly listed ResolveAI state types and does not enable pickle fallback.
+
+The coordinator advances one superstep per boundary and renews a short lease. A recovery scanner handles pending and cancellation-requested runs immediately and expired-lease runs after process loss; an active-run guard prevents duplicate execution inside one process. Read/model nodes have bounded transient retry policies. The executor has a one-attempt graph policy because external mutation retries remain owned by durable idempotency and authoritative reconciliation.
+
+Each run has a wall-clock deadline and attempt budget. Operators can pause, resume, or request cancellation. Cancellation and timeout finish in `needs_review`; exhausted attempts or an unhandled failure enter `dead_letter`. Checkpoint replay is read-only debugging: it reconstructs state but cannot execute a node or mutation.
+
+The restart integration test terminates the first coordinator immediately after the executor checkpoint, creates a new coordinator, and resumes at verification. It asserts authoritative simulator tables contain exactly one order and one `order.create` audit event.

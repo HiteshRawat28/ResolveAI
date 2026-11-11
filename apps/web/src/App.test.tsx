@@ -65,6 +65,19 @@ const detail = {
     orders: [{ id: "order-1" }],
     notification: { id: "notice-1", status: "sent" },
   },
+  workflow_recovery: {
+    run_id: "44444444-4444-4444-8444-444444444444",
+    status: "succeeded",
+    current_node: "verifier",
+    next_nodes: [],
+    checkpoint_id: "checkpoint-1",
+    attempt_count: 1,
+    max_attempts: 3,
+    deadline_at: "2026-11-09T10:02:00Z",
+    lease_expires_at: null,
+    last_error_code: null,
+    replay_count: 0,
+  },
 };
 
 function response(payload: unknown, ok = true) {
@@ -106,6 +119,9 @@ test("renders the resolved incident operations workspace", async () => {
   expect(screen.getByText("All invariants hold")).toBeInTheDocument();
   expect(screen.getByText("Before resolution")).toBeInTheDocument();
   expect(screen.getByText("Current state")).toBeInTheDocument();
+  expect(screen.getByLabelText("Workflow recovery status")).toHaveTextContent(
+    "Checkpoint checkpoi",
+  );
 });
 
 test("shows a useful empty queue state", async () => {
@@ -126,6 +142,7 @@ test("launches the scenario and selects its incident", async () => {
         scenario_run_id: "22222222-2222-4222-8222-222222222222",
         payment_id: "33333333-3333-4333-8333-333333333333",
         status: "detected",
+        workflow_run_id: "44444444-4444-4444-8444-444444444444",
       });
     }
     if (url.endsWith("/operations/incidents")) return response([]);

@@ -1,6 +1,6 @@
 # ResolveAI Build State
 
-Last updated: 2026-11-10
+Last updated: 2026-11-11
 
 ## Completed
 
@@ -20,15 +20,18 @@ Last updated: 2026-11-10
 - Converted the supervisor, payment/order/inventory investigators, and planner to versioned, strict Pydantic model calls while retaining deterministic tool selection, action compilation, policy, execution, continuous invariants, and independent verification.
 - Added bounded provider timeouts/retries, `Retry-After` rate-limit handling, safe failure classifications, prompt version/hash tracking, and durable token/latency/attempt/estimated-cost records on tenant-scoped `AgentRun` rows.
 - Added mocked provider contract tests and an opt-in live-model compatibility test that is skipped unless explicitly enabled. Normal tests and the default runtime require no API key.
+- Implemented durable LangGraph execution with PostgreSQL checkpoints, synchronous per-superstep durability, application-owned workflow control rows, tenant-prefixed threads, forced checkpoint RLS, restricted deserialization, leases, startup recovery, per-node retries, deadlines, attempt budgets, pause/resume/cancel, timeout, dead-letter state, and read-only checkpoint replay.
+- Added workflow recovery projections and controls to the operations API, SSE detail payload, and console. Added a PostgreSQL integration test that terminates after a successful executor mutation, resumes with a fresh coordinator, and proves one order and one mutation audit event.
 
 ## Current Repository State
 
-- Status: the Phase 1 payment-captured/order-missing vertical slice remains **Verified**. The Phase 2 provider-neutral model boundary and model-backed supervisor/investigator/planner conversion are **Implemented** and **Verified** with scripted and mocked providers. The broader four-scenario initial release remains **Planned**.
-- Database head: `d85c3f2a91b7`, adding the explicit supervisor agent role.
+- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, and durable workflow recovery are **Implemented** and **Verified**. The broader four-scenario initial release remains **Planned**.
+- Database head: `8f31c6d2a4b0`, adding tenant-scoped durable workflow control state. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor identities; this is not production authentication.
 - Live updates: authenticated SSE-over-fetch keeps credentials in headers and streams validated incident-detail projections.
 - Redis: absent because no implemented workflow uses it.
+- Workflow runtime: PostgreSQL checkpoints plus a `workflow_runs` lease/control record. Replay is read-only and can never re-execute mutations.
 - Model runtime: `LLM_PROVIDER=scripted` by default; `openai` is opt-in and requires `OPENAI_API_KEY`. Provider pricing rates default to zero and must be configured for meaningful cost estimates.
 - Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
 
@@ -141,10 +144,46 @@ make e2e
 
 The test suite verified strict provider schemas, no model tool payload, token/cost recording, bounded timeout and 429 retry behavior, non-retryable quota exhaustion, key-optional scripted configuration, versioned prompt loading, deterministic action compilation, authoritative end-to-end state, and zero open invariant violations. No live provider request was executed.
 
+Durable-workflow verification executed on 2026-11-11:
+
+```bash
+make migrate
+docker compose -f infra/docker-compose.yml run --rm migration alembic current
+docker compose -f infra/docker-compose.yml run --rm migration alembic check
+# Database reached 8f31c6d2a4b0 (head); no schema operations were pending.
+
+docker compose -f infra/docker-compose.yml run --rm --no-deps \
+  -e LANGGRAPH_STRICT_MSGPACK=true \
+  -e PYTHONPATH=/workspace/apps/api/src:/workspace/apps/simulator/src:/workspace/packages/common/src \
+  -v "$PWD:/workspace" migration pytest
+# Pytest: 38 passed, 1 skipped in 4.93s. The opt-in live-provider test was skipped.
+
+docker compose -f infra/docker-compose.yml run --rm --no-deps web npm test -- --run
+docker compose -f infra/docker-compose.yml run --rm --no-deps web npm run build
+# Vitest: 4 passed in 2 files. TypeScript and Vite build passed (38 modules).
+
+# Ruff lint/format, ESLint, and Prettier checks also passed.
+
+docker compose -f infra/docker-compose.yml run --build --rm e2e
+# Playwright Chromium: 1 passed in 1.8s. The browser observed the resolved
+# workflow, succeeded recovery state, visible verifier, and authoritative UI.
+
+make verify
+# Final verification after adding pause/no-action coverage: Ruff, ESLint,
+# Ruff format, and Prettier passed. Pytest: 38 passed, 1 skipped in 5.08s.
+# Vitest: 4 passed in 2 files. TypeScript and Vite production build passed
+# with 38 modules transformed.
+
+make e2e
+# Final real-stack browser verification: Playwright Chromium, 1 passed in 2.1s.
+```
+
+The recovery test first paused a pending run and proved that no order was created, resumed it, stopped the first coordinator after `executor`, waited for its lease to expire, then used a fresh coordinator to continue at `verifier`. Authoritative simulator state contained exactly one order and one `order.create` audit record. Cross-tenant checkpoint access was denied and checkpoint reconstruction completed in read-only mode.
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
-- Background workflow execution is in-process and has no durable LangGraph checkpoint/resume after API process loss.
+- The API process currently hosts the coordinator. Production deployment still needs a dedicated worker identity/tenant-discovery design, although checkpoint and lease semantics are already durable.
 - SSE clients receive current projections but do not yet implement resumable event IDs; reconnect falls back to a fresh detail read.
 - Scenario-launch correlation is durable and idempotent for normal replay, but simultaneous first submissions with the same new key are not covered by a dedicated concurrency test.
 - The implemented prompts and deterministic action compiler support only payment-captured/order-missing; the remaining incident scenarios need their own versioned schemas/prompts and deterministic compilers.

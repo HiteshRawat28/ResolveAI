@@ -1,4 +1,9 @@
-import type { IncidentDetail, IncidentSummary, ScenarioLaunch } from "./types";
+import type {
+  IncidentDetail,
+  IncidentSummary,
+  ScenarioLaunch,
+  WorkflowRecovery,
+} from "./types";
 
 const token =
   import.meta.env.VITE_DEMO_API_TOKEN ?? "alpha-operations-token-local-only";
@@ -51,6 +56,18 @@ export async function launchScenario(seed: number) {
         body: JSON.stringify({ seed }),
       },
     ),
+  );
+}
+
+export async function controlWorkflow(
+  incidentId: string,
+  action: "pause" | "resume" | "cancel",
+) {
+  return decode<WorkflowRecovery>(
+    await fetch(`/api/operations/incidents/${incidentId}/workflow/${action}`, {
+      method: "POST",
+      headers: headers(),
+    }),
   );
 }
 

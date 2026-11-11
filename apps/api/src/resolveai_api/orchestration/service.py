@@ -8,6 +8,7 @@ from uuid import UUID
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import RetryPolicy
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +45,7 @@ from resolveai_api.tools.schemas import (
     NotificationToolOutput,
     OrdersToolOutput,
     PaymentToolOutput,
+    ToolErrorCode,
     ToolOutcome,
     ToolOutput,
 )
@@ -65,6 +67,20 @@ from .schemas import (
 )
 
 ModelOutputT = TypeVar("ModelOutputT", bound=BaseModel)
+WORKFLOW_NODES = (
+    "supervisor",
+    "payment_investigator",
+    "order_investigator",
+    "inventory_investigator",
+    "planner",
+    "policy_risk_check",
+    "executor",
+    "verifier",
+)
+
+
+class TransientWorkflowError(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +113,23 @@ class ResolutionWorkflow:
         payment_id: UUID,
         scenario_run_id: UUID | None = None,
     ) -> WorkflowState:
+        initial = await self.initial_state(
+            tenant,
+            incident_id=incident_id,
+            payment_id=payment_id,
+            scenario_run_id=scenario_run_id,
+        )
+        result = await self.graph.ainvoke(initial, context=WorkflowRuntimeContext(tenant=tenant))
+        return cast(WorkflowState, result)
+
+    async def initial_state(
+        self,
+        tenant: TenantContext,
+        *,
+        incident_id: UUID,
+        payment_id: UUID,
+        scenario_run_id: UUID | None = None,
+    ) -> WorkflowState:
         async with self.database.session(tenant) as session:
             incident = await IncidentRepository(session, tenant).get(incident_id)
             if incident is None:
@@ -104,7 +137,7 @@ class ResolutionWorkflow:
             workflow_incident = self._workflow_incident(
                 incident, payment_id=payment_id, scenario_run_id=scenario_run_id
             )
-        initial: WorkflowState = {
+        return {
             "incident": workflow_incident,
             "investigation_tasks": [],
             "evidence": [],
@@ -117,19 +150,34 @@ class ResolutionWorkflow:
             "final_status": WorkflowFinalStatus.RUNNING,
             "completed_nodes": [],
         }
-        result = await self.graph.ainvoke(initial, context=WorkflowRuntimeContext(tenant=tenant))
-        return cast(WorkflowState, result)
 
-    def _build_graph(self):
+    def compile(self, checkpointer=None, *, interrupt_after=None):
+        return self._build_graph(checkpointer, interrupt_after=interrupt_after)
+
+    def _build_graph(self, checkpointer=None, *, interrupt_after=None):
         builder = StateGraph(WorkflowState, context_schema=WorkflowRuntimeContext)
-        builder.add_node("supervisor", self.supervisor)
-        builder.add_node("payment_investigator", self.payment_investigator)
-        builder.add_node("order_investigator", self.order_investigator)
-        builder.add_node("inventory_investigator", self.inventory_investigator)
-        builder.add_node("planner", self.planner)
-        builder.add_node("policy_risk_check", self.policy_risk_check)
-        builder.add_node("executor", self.executor)
-        builder.add_node("verifier", self.verifier)
+        retry_reads = RetryPolicy(
+            initial_interval=0.1,
+            backoff_factor=2,
+            max_interval=1,
+            max_attempts=3,
+            jitter=False,
+            retry_on=TransientWorkflowError,
+        )
+        builder.add_node("supervisor", self.supervisor, retry_policy=retry_reads)
+        builder.add_node(
+            "payment_investigator", self.payment_investigator, retry_policy=retry_reads
+        )
+        builder.add_node("order_investigator", self.order_investigator, retry_policy=retry_reads)
+        builder.add_node(
+            "inventory_investigator", self.inventory_investigator, retry_policy=retry_reads
+        )
+        builder.add_node("planner", self.planner, retry_policy=retry_reads)
+        builder.add_node("policy_risk_check", self.policy_risk_check, retry_policy=retry_reads)
+        # Mutations are never blindly retried by LangGraph. Durable tool idempotency and
+        # reconciliation own mutation retry semantics.
+        builder.add_node("executor", self.executor, retry_policy=RetryPolicy(max_attempts=1))
+        builder.add_node("verifier", self.verifier, retry_policy=retry_reads)
         builder.add_edge(START, "supervisor")
         builder.add_edge("supervisor", "payment_investigator")
         builder.add_edge("supervisor", "order_investigator")
@@ -150,7 +198,7 @@ class ResolutionWorkflow:
             {"continue": "verifier", "stop": END},
         )
         builder.add_edge("verifier", END)
-        return builder.compile()
+        return builder.compile(checkpointer=checkpointer, interrupt_after=interrupt_after)
 
     @staticmethod
     def _route_after_gate(state: WorkflowState) -> Literal["continue", "stop"]:
@@ -944,6 +992,10 @@ class ResolutionWorkflow:
     def _require_success(output: ToolOutput, operation: str) -> None:
         if output.outcome is not ToolOutcome.SUCCEEDED:
             code = output.error.code.value if output.error else "unknown"
+            if output.error and (
+                output.error.retryable or output.error.code is ToolErrorCode.TRANSIENT_UPSTREAM
+            ):
+                raise TransientWorkflowError(f"{operation} transient failure: {code}")
             raise RuntimeError(f"{operation} failed safely: {code}")
 
     @staticmethod

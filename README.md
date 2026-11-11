@@ -38,6 +38,8 @@ make smoke
 
 Open the operations console at <http://localhost:5173>. Use the scenario seed field and **Launch scenario** to start payment-captured/order-missing recovery. The console follows the incident over authenticated server-sent events and displays the final authoritative state after independent verification. API documentation is available at <http://localhost:8000/docs> and simulator documentation at <http://localhost:8001/docs>.
 
+Workflow state is checkpointed in PostgreSQL after each LangGraph superstep. The incident workspace displays recovery status and offers pause, resume, and cancel controls. `make migrate` applies both Alembic migrations and package-managed LangGraph checkpoint tables, RLS policies, and runtime grants.
+
 ### Reproduce from a clean environment
 
 The following removes only ResolveAI's Compose-managed containers, network, and PostgreSQL volume. Existing local demo data cannot be recovered afterward.

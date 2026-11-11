@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
+  controlWorkflow,
   getIncident,
   launchScenario,
   listIncidents,
@@ -117,7 +118,13 @@ function DetailSkeleton() {
   );
 }
 
-function IncidentWorkspace({ detail }: { detail: IncidentDetail }) {
+function IncidentWorkspace({
+  detail,
+  onControl,
+}: {
+  detail: IncidentDetail;
+  onControl: (action: "pause" | "resume" | "cancel") => Promise<void>;
+}) {
   const planActions =
     (detail.resolution_plan?.actions as
       Array<Record<string, unknown>> | undefined) ?? [];
@@ -146,6 +153,49 @@ function IncidentWorkspace({ detail }: { detail: IncidentDetail }) {
           </div>
         </div>
       </header>
+
+      {detail.workflow_recovery ? (
+        <section
+          className="recovery-strip"
+          aria-label="Workflow recovery status"
+        >
+          <div>
+            <p className="eyebrow">Durable execution</p>
+            <strong>
+              {detail.workflow_recovery.status.replaceAll("_", " ")}
+            </strong>
+            <small>
+              Checkpoint {shortId(detail.workflow_recovery.checkpoint_id)} ·
+              Node {detail.workflow_recovery.current_node ?? "queued"} · Attempt{" "}
+              {detail.workflow_recovery.attempt_count}/
+              {detail.workflow_recovery.max_attempts}
+            </small>
+          </div>
+          <div className="recovery-actions">
+            {detail.workflow_recovery.status === "paused" ? (
+              <button type="button" onClick={() => void onControl("resume")}>
+                Resume
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isTerminal}
+                onClick={() => void onControl("pause")}
+              >
+                Pause
+              </button>
+            )}
+            <button
+              type="button"
+              className="danger-button"
+              disabled={isTerminal}
+              onClick={() => void onControl("cancel")}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      ) : null}
 
       <section className="metrics" aria-label="Incident summary">
         <article>
@@ -400,6 +450,19 @@ export function App() {
     }
   }
 
+  async function handleWorkflowControl(action: "pause" | "resume" | "cancel") {
+    if (!selectedId) return;
+    setError(null);
+    try {
+      await controlWorkflow(selectedId, action);
+      setDetail(await getIncident(selectedId));
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "Workflow control failed",
+      );
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -487,7 +550,12 @@ export function App() {
         ) : null}
         <div aria-live="polite">
           {selectedId && !detail ? <DetailSkeleton /> : null}
-          {detail ? <IncidentWorkspace detail={detail} /> : null}
+          {detail ? (
+            <IncidentWorkspace
+              detail={detail}
+              onControl={handleWorkflowControl}
+            />
+          ) : null}
           {!detail && !selectedId ? (
             <div className="welcome-state">
               <span aria-hidden="true">⌁</span>

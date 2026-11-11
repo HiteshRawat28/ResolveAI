@@ -36,6 +36,7 @@ Run real repositories and application services against the canonical test databa
 - append-only audit behavior; and
 - API authentication context, validation, and error mapping.
 - agent-tool capability discovery, invocation authorization, safe error classification, and audit output.
+- PostgreSQL checkpoint recovery, pause/resume controls, and a process-loss boundary after mutation.
 
 Do not substitute an in-memory fake for behavior that depends on database constraints, locking, transaction isolation, or row security.
 
@@ -98,6 +99,8 @@ The implemented `payment_captured_order_missing` setup test starts the same scen
 ## Failure and Adversarial Testing
 
 Exercise malformed model output, prompt injection embedded in evidence, tool timeouts, transaction conflicts, worker/process interruption, duplicate approval submission, stale plans, unavailable dependencies, and audit-write failures. The system must fail closed for authorization and financial actions and route unresolved ambiguity to human review.
+
+The durable recovery integration test stops the first coordinator after the executor successfully creates an order and LangGraph commits the checkpoint, but before verification. A new coordinator resumes the same thread. The test inspects simulator records and immutable audit events to prove the order mutation occurred exactly once.
 
 Hypothesis property tests exercise arbitrary capture/refund counts, active-order cardinality, and inventory quantities against the invariant predicates. Further property coverage remains appropriate for idempotency interleavings and full inventory conservation. Load tests are deferred until representative workflows and service objectives are defined.
 

@@ -21,14 +21,22 @@ from resolveai_api.domain.models import (
     ResolutionPlan,
     ToolExecution,
     User,
+    WorkflowRun,
 )
+from resolveai_api.orchestration.durable import DurableWorkflowCoordinator
 from resolveai_api.orchestration.service import ResolutionWorkflow
 from resolveai_api.policy.schemas import AuthoritativeSnapshot
 from resolveai_api.security.context import TenantContext
 from resolveai_api.tools.client import SimulatorClient
 from resolveai_api.tools.schemas import NotificationRecord
 
-from .schemas import IncidentDetail, IncidentSummary, ScenarioLaunchResponse, WorkflowNodeView
+from .schemas import (
+    IncidentDetail,
+    IncidentSummary,
+    ScenarioLaunchResponse,
+    WorkflowNodeView,
+    WorkflowRecoveryView,
+)
 
 TERMINAL_STATUSES = {IncidentStatus.RESOLVED, IncidentStatus.FAILED, IncidentStatus.NEEDS_REVIEW}
 
@@ -39,10 +47,12 @@ class OperationsService:
         database: TenantDatabase,
         simulator: SimulatorClient,
         workflow: ResolutionWorkflow,
+        coordinator: DurableWorkflowCoordinator,
     ) -> None:
         self.database = database
         self.simulator = simulator
         self.workflow = workflow
+        self.coordinator = coordinator
 
     async def list_incidents(self, context: TenantContext) -> list[IncidentSummary]:
         async with self.database.session(context) as session:
@@ -86,12 +96,21 @@ class OperationsService:
                 )
                 if event.payload["seed"] != seed:
                     raise ValueError("idempotency key was reused with another seed")
+                workflow_run = await session.scalar(
+                    select(WorkflowRun).where(
+                        WorkflowRun.tenant_id == context.tenant_id,
+                        WorkflowRun.incident_id == existing.id,
+                    )
+                )
+                if workflow_run is None:
+                    raise RuntimeError("incident has no durable workflow run")
                 return (
                     ScenarioLaunchResponse(
                         incident_id=existing.id,
                         scenario_run_id=UUID(event.payload["scenario_run_id"]),
                         payment_id=UUID(event.payload["payment_id"]),
                         status=existing.status.value,
+                        workflow_run_id=workflow_run.id,
                     ),
                     False,
                 )
@@ -145,12 +164,19 @@ class OperationsService:
                     },
                 )
             )
+        workflow_run = await self.coordinator.create_run(
+            context,
+            incident_id=incident.id,
+            payment_id=scenario.payment_id,
+            scenario_run_id=scenario.id,
+        )
         return (
             ScenarioLaunchResponse(
                 incident_id=incident.id,
                 scenario_run_id=scenario.id,
                 payment_id=scenario.payment_id,
                 status=incident.status.value,
+                workflow_run_id=workflow_run.id,
             ),
             True,
         )
@@ -161,12 +187,7 @@ class OperationsService:
         launch: ScenarioLaunchResponse,
     ) -> None:
         try:
-            await self.workflow.run(
-                context,
-                incident_id=launch.incident_id,
-                payment_id=launch.payment_id,
-                scenario_run_id=launch.scenario_run_id,
-            )
+            await self.coordinator.execute(context, launch.workflow_run_id)
         except Exception:
             async with self.database.session(context) as session:
                 incident = await IncidentRepository(session, context).get(
@@ -234,6 +255,12 @@ class OperationsService:
                 )
             ).all()
             detail_seed = self._detail_seed(events)
+            workflow_run = await session.scalar(
+                select(WorkflowRun).where(
+                    WorkflowRun.tenant_id == context.tenant_id,
+                    WorkflowRun.incident_id == incident_id,
+                )
+            )
 
         after = await self._authoritative_state(context, detail_seed, tools)
         evidence, findings, roots, verification = self._structured_outputs(runs)
@@ -269,7 +296,29 @@ class OperationsService:
             current_business_state=after,
             before_state=detail_seed["before_state"],
             after_state=after,
+            workflow_recovery=self._workflow_recovery(workflow_run),
         )
+
+    async def workflow_control(
+        self, context: TenantContext, incident_id: UUID, action: str
+    ) -> WorkflowRecoveryView:
+        method = {
+            "pause": self.coordinator.pause,
+            "resume": self.coordinator.resume,
+            "cancel": self.coordinator.cancel,
+        }.get(action)
+        if method is None:
+            raise ValueError("unknown workflow action")
+        run = await method(context, incident_id)
+        return self._workflow_recovery(run)
+
+    async def workflow_checkpoints(self, context: TenantContext, incident_id: UUID) -> list[dict]:
+        return await self.coordinator.checkpoints(context, incident_id)
+
+    async def replay_checkpoint(
+        self, context: TenantContext, incident_id: UUID, checkpoint_id: str
+    ) -> dict:
+        return await self.coordinator.replay(context, incident_id, checkpoint_id)
 
     async def stream_updates(self, context: TenantContext, incident_id: UUID):
         last_fingerprint = None
@@ -280,11 +329,20 @@ class OperationsService:
                 detail.incident.updated_at,
                 len(detail.tool_executions),
                 len(detail.evidence),
+                detail.workflow_recovery.status if detail.workflow_recovery else None,
+                detail.workflow_recovery.checkpoint_id if detail.workflow_recovery else None,
             )
             if fingerprint != last_fingerprint:
                 yield f"event: incident.updated\ndata: {detail.model_dump_json()}\n\n"
                 last_fingerprint = fingerprint
             if detail.incident.status in {item.value for item in TERMINAL_STATUSES}:
+                break
+            if detail.workflow_recovery and detail.workflow_recovery.status in {
+                "cancelled",
+                "succeeded",
+                "timed_out",
+                "dead_letter",
+            }:
                 break
             await asyncio.sleep(0.2)
 
@@ -446,4 +504,22 @@ class OperationsService:
             correlation_key=incident.correlation_key,
             created_at=incident.created_at,
             updated_at=incident.updated_at,
+        )
+
+    @staticmethod
+    def _workflow_recovery(run: WorkflowRun | None) -> WorkflowRecoveryView | None:
+        if run is None:
+            return None
+        return WorkflowRecoveryView(
+            run_id=run.id,
+            status=run.status.value,
+            current_node=run.current_node,
+            next_nodes=run.next_nodes,
+            checkpoint_id=run.checkpoint_id,
+            attempt_count=run.attempt_count,
+            max_attempts=run.max_attempts,
+            deadline_at=run.deadline_at,
+            lease_expires_at=run.lease_expires_at,
+            last_error_code=run.last_error_code,
+            replay_count=run.replay_count,
         )

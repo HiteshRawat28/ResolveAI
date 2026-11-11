@@ -30,6 +30,21 @@ export interface IncidentDetail {
   current_business_state: Record<string, unknown>;
   before_state: Record<string, unknown>;
   after_state: Record<string, unknown>;
+  workflow_recovery: WorkflowRecovery | null;
+}
+
+export interface WorkflowRecovery {
+  run_id: string;
+  status: string;
+  current_node: string | null;
+  next_nodes: string[];
+  checkpoint_id: string | null;
+  attempt_count: number;
+  max_attempts: number;
+  deadline_at: string;
+  lease_expires_at: string | null;
+  last_error_code: string | null;
+  replay_count: number;
 }
 
 export interface ScenarioLaunch {
@@ -37,4 +52,5 @@ export interface ScenarioLaunch {
   scenario_run_id: string;
   payment_id: string;
   status: string;
+  workflow_run_id: string;
 }

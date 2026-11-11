@@ -2,7 +2,7 @@
 
 ## Status
 
-The deployment scaffold, core multi-tenant persistence, deterministic simulator and first seeded scenario, typed control-plane agent tools, deterministic policy/invariant engine, provider-neutral LangGraph workflow, local operations API, authenticated SSE projections, and operations console are implemented and verified. Production identity, durable workflow execution, and the remaining core scenarios remain planned.
+The deployment scaffold, core multi-tenant persistence, deterministic simulator and first seeded scenario, typed control-plane agent tools, deterministic policy/invariant engine, provider-neutral LangGraph workflow, PostgreSQL workflow checkpointing, local operations API, authenticated SSE projections, and operations console are implemented and verified. Production identity and the remaining core scenarios remain planned.
 
 ## Architectural Shape
 
@@ -50,6 +50,10 @@ Scenario YAML is immutable input, not executable code. The catalog validates it 
 - **Verifier** obtains fresh reads through authoritative domain interfaces and evaluates predefined invariants independently.
 
 The implemented tool registry makes capabilities discoverable by agent role and rechecks permission at invocation. Investigator, planner, executor, and verifier roles may use declared read tools; only the executor receives mutations. Simulator-backed tools call tenant-authenticated HTTP contracts, while incident-event retrieval stays within the tenant-scoped control-plane repository. `docs/AGENT_TOOLS.md` is the detailed contract.
+
+Workflow durability has two complementary records. LangGraph's PostgreSQL saver stores state after each superstep using synchronous durability. The application-owned `workflow_runs` row stores trusted tenant/actor identity, workflow inputs, control status, deadline, lease, attempt budget, current/next nodes, and the latest checkpoint. A tenant-prefixed thread identifier plus forced PostgreSQL row-level security isolates checkpoint rows. The checkpoint serializer uses an explicit allow-list and has no pickle fallback.
+
+The coordinator acquires a short database lease and advances one graph superstep at a time. A bounded background recovery scan starts with the API and recovers pending runs, cancellation requests, and running runs whose previous lease expired. An in-process active-run guard prevents the scanner from duplicating local work. Pause, resume, cancellation, workflow deadline, attempt exhaustion, and terminal failure are deterministic states. Executor nodes are not blindly retried by LangGraph; mutation idempotency and authoritative reconciliation remain the only mutation retry mechanism. Debug replay reconstructs a stored state snapshot read-only and never re-executes nodes.
 
 The supervisor, investigators, and planner call a provider-neutral structured-model interface. They receive structured, explicitly untrusted evidence and versioned prompts, never tenant credentials or arbitrary network access. Model requests contain no tool definitions. Investigator reads are selected and invoked by application code; planner output can name only allow-listed action types, and deterministic code compiles the exact arguments and idempotency keys. The scripted implementation is the credential-free default and the OpenAI implementation uses strict JSON-schema output. `docs/LLM_PROVIDER.md` is the detailed provider contract.
 
@@ -162,7 +166,10 @@ The implemented local operations API provides:
 - `GET /operations/incidents` for tenant-scoped incident summaries;
 - `GET /operations/incidents/{id}` for persisted workflow, evidence, plan, tool, invariant, verification, and fresh authoritative business-state projections;
 - `POST /operations/scenarios/payment-captured-order-missing/launch` for idempotent scenario creation plus background deterministic orchestration; and
-- `GET /operations/incidents/{id}/events` for authenticated server-sent incident projections.
+- `GET /operations/incidents/{id}/events` for authenticated server-sent incident projections;
+- `POST /operations/incidents/{id}/workflow/{pause|resume|cancel}` for workflow control;
+- `GET /operations/incidents/{id}/workflow/checkpoints` for checkpoint metadata; and
+- `POST /operations/incidents/{id}/workflow/replay` for read-only checkpoint reconstruction.
 
 Synthetic bearer credentials map to a fixed tenant and actor in validated configuration. Request bodies and URLs cannot select tenant. Scenario launch requires `Idempotency-Key`; replay with the same seed returns the same incident, while a changed seed conflicts. This is deliberately a local-development authentication boundary, not a production identity-provider design.
 
@@ -181,4 +188,4 @@ Approval grant/deny and generic workflow-start routes remain deferred until thei
 
 ## Deployment Evolution
 
-The verified local deployment uses one control-plane process, one simulator process, one web process, and one PostgreSQL database. Redis is intentionally absent because no implemented workflow uses it. Worker execution will be chosen only when background work is implemented. Additional control-plane services, queues, or infrastructure require evidence that the current design cannot meet a defined reliability or scale need and require a decision record in `DECISIONS.md`.
+The verified local deployment uses one control-plane process, one simulator process, one web process, and one PostgreSQL database. The API currently hosts the workflow coordinator, but persisted checkpoints, leases, and idempotent nodes permit a later dedicated worker without changing workflow semantics. Redis is intentionally absent because PostgreSQL already owns checkpoints and coordination. Additional services or queues require evidence that this design cannot meet a defined reliability or scale need and require a decision record in `DECISIONS.md`.

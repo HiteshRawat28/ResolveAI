@@ -32,6 +32,9 @@ class ApiSettings(ServiceSettings):
     llm_max_retry_delay_seconds: float = Field(default=10, gt=0, le=60)
     llm_input_cost_per_million: Decimal = Field(default=Decimal("0"), ge=0)
     llm_output_cost_per_million: Decimal = Field(default=Decimal("0"), ge=0)
+    workflow_timeout_seconds: float = Field(default=120, gt=0, le=3600)
+    workflow_max_attempts: int = Field(default=3, ge=1, le=10)
+    workflow_lease_seconds: float = Field(default=15, gt=1, le=300)
 
     @field_validator("openai_base_url")
     @classmethod

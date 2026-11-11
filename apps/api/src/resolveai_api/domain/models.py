@@ -40,6 +40,7 @@ from .enums import (
     ToolExecutionStatus,
     UserRole,
     UserStatus,
+    WorkflowRunStatus,
 )
 
 NAMING_CONVENTION = {
@@ -293,6 +294,53 @@ class AgentRun(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):
     output_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowRun(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):
+    __tablename__ = "workflow_runs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_workflow_runs_tenant_id_id"),
+        UniqueConstraint("tenant_id", "incident_id", name="uq_workflow_runs_tenant_id_incident_id"),
+        UniqueConstraint("thread_id", name="uq_workflow_runs_thread_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "incident_id"],
+            ["incidents.tenant_id", "incidents.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "actor_id"],
+            ["users.tenant_id", "users.id"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("attempt_count >= 0", name="attempt_count_nonnegative"),
+        CheckConstraint("max_attempts > 0", name="max_attempts_positive"),
+        Index("ix_workflow_runs_tenant_status", "tenant_id", "status"),
+    )
+
+    incident_id: Mapped[UUID]
+    actor_id: Mapped[UUID]
+    actor_role: Mapped[UserRole] = mapped_column(domain_enum(UserRole, "user_role"))
+    thread_id: Mapped[str] = mapped_column(String(80))
+    status: Mapped[WorkflowRunStatus] = mapped_column(
+        domain_enum(WorkflowRunStatus, "workflow_run_status"),
+        default=WorkflowRunStatus.PENDING,
+    )
+    payment_id: Mapped[UUID]
+    scenario_run_id: Mapped[UUID | None]
+    current_node: Mapped[str | None] = mapped_column(String(100))
+    next_nodes: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    checkpoint_id: Mapped[str | None] = mapped_column(String(100))
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    lease_owner: Mapped[str | None] = mapped_column(String(100))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[str | None] = mapped_column(String(100))
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    replay_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class ResolutionPlan(Base, IdentityMixin, TimestampMixin, TenantOwnedMixin):

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -10,11 +11,16 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from .config import ApiSettings
 from .db.session import TenantDatabase
+from .domain.enums import UserRole
 from .llm.factory import build_model_provider
 from .operations.api import router as operations_router
 from .operations.service import OperationsService
+from .orchestration.durable import DurableWorkflowCoordinator
 from .orchestration.service import ResolutionWorkflow
+from .security.context import TenantContext
 from .tools.client import SimulatorClient
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
@@ -39,14 +45,44 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         model_provider=model_provider,
         high_value_refund_threshold=resolved_settings.high_value_refund_threshold,
     )
+    workflow_coordinator = DurableWorkflowCoordinator(
+        database,
+        workflow,
+        database_url=resolved_settings.database_url,
+        timeout_seconds=resolved_settings.workflow_timeout_seconds,
+        max_attempts=resolved_settings.workflow_max_attempts,
+        lease_seconds=resolved_settings.workflow_lease_seconds,
+    )
     workflow_tasks: set[asyncio.Task[None]] = set()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        async def recover_workflows() -> None:
+            while True:
+                try:
+                    principals = {
+                        (principal.tenant_id, principal.actor_id)
+                        for principal in resolved_settings.demo_api_tokens.values()
+                    }
+                    for tenant_id, actor_id in principals:
+                        context = TenantContext(
+                            tenant_id=tenant_id, actor_id=actor_id, role=UserRole.OPERATOR
+                        )
+                        for run_id in await workflow_coordinator.recoverable_run_ids(context):
+                            await workflow_coordinator.execute(context, run_id)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("workflow_recovery_scan_failed")
+                await asyncio.sleep(min(resolved_settings.workflow_lease_seconds, 5))
+
         try:
+            recovery_task = asyncio.create_task(recover_workflows())
+            workflow_tasks.add(recovery_task)
+            recovery_task.add_done_callback(workflow_tasks.discard)
             yield
         finally:
-            for task in workflow_tasks:
+            for task in list(workflow_tasks):
                 task.cancel()
             await asyncio.gather(*workflow_tasks, return_exceptions=True)
             await engine.dispose()
@@ -62,7 +98,10 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     application.state.simulator_client = simulator
     application.state.model_provider = model_provider
     application.state.workflow = workflow
-    application.state.operations = OperationsService(database, simulator, workflow)
+    application.state.workflow_coordinator = workflow_coordinator
+    application.state.operations = OperationsService(
+        database, simulator, workflow, workflow_coordinator
+    )
     application.state.workflow_tasks = workflow_tasks
     application.add_middleware(RequestLoggingMiddleware)
     application.add_middleware(

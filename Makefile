@@ -26,6 +26,7 @@ smoke:
 migrate:
 	$(COMPOSE) up -d postgres --wait --wait-timeout 60
 	$(COMPOSE) run --build --rm migration alembic upgrade head
+	$(COMPOSE) run --build --rm migration python -m resolveai_api.orchestration.checkpoints
 
 seed: migrate
 	$(COMPOSE) run --build --rm migration python -m resolveai_api.seed

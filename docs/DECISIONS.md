@@ -343,11 +343,32 @@ Configure provider, model, timeout, attempt count, retry bounds, endpoint, API k
 - Provider recommendations cannot bypass role permissions, typed tool schemas, policy, approvals, idempotency, execution, or independent verification.
 - Live provider tests remain an explicit, non-gating compatibility suite.
 
+## ADR-017: Persist Workflow Checkpoints and Control State in PostgreSQL
+
+- **Status:** Accepted
+- **Date:** 2026-11-10
+
+### Context
+
+In-process background tasks lose graph position on API restart. Restarting a whole workflow repeats work and risks duplicate external mutation at the executor boundary. ResolveAI also needs operator controls, bounded recovery, and inspectable historical state without adding infrastructure that has no other current use.
+
+### Decision
+
+Use LangGraph's PostgreSQL checkpointer with synchronous durability after every graph superstep. Keep an application-owned `workflow_runs` row for trusted inputs, tenant/actor ownership, lease, deadline, retry budget, checkpoint pointer, controls, and terminal status. Prefix checkpoint thread IDs with the trusted tenant and force RLS on LangGraph-owned tables. Use an explicit serializer type allow-list with no pickle fallback. Do not automatically retry executor mutations. Expose checkpoint replay only as read-only reconstruction.
+
+### Consequences
+
+- A replacement API/worker resumes from the last durable checkpoint rather than restarting the graph.
+- Process loss after a successful mutation resumes at the next node; existing idempotency remains defense in depth.
+- PostgreSQL remains the single coordination dependency, so Redis is still unjustified.
+- Startup recovery is limited to principals in local authenticated configuration. A production worker identity and tenant-discovery mechanism remains necessary before production deployment.
+- LangGraph tables are package-managed and excluded from Alembic autogeneration; `make migrate` applies their setup, RLS, and grants.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:
 
 1. Authentication approach beyond synthetic local development.
-2. Background job/worker mechanism and whether one is initially necessary.
+2. Dedicated production worker identity, tenant discovery, and deployment topology.
 3. Tenant-specific thresholds plus approval revocation semantics beyond status/expiry.
 4. Audit and idempotency retention periods.
