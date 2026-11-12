@@ -18,6 +18,8 @@ class ServiceSettings(BaseSettings):
     environment: Literal["local", "test", "staging", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     database_url: str = Field(min_length=1)
+    otel_exporter_otlp_traces_endpoint: str | None = None
+    otel_trace_sample_ratio: float = Field(default=1.0, ge=0, le=1)
 
     @field_validator("database_url")
     @classmethod

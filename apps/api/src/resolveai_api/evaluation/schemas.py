@@ -28,6 +28,23 @@ class ScenarioInput(StrictModel):
     approval_required: bool
 
 
+class AgentMetric(StrictModel):
+    agent: str
+    latency_ms: float = Field(ge=0)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    estimated_cost_usd: Decimal = Field(ge=0)
+
+
+class EvaluationTraceEvent(StrictModel):
+    sequence: int = Field(ge=1)
+    offset_ms: float = Field(ge=0)
+    stage: str
+    actor: str
+    outcome: str
+    attributes: dict[str, Any] = Field(default_factory=dict)
+
+
 class SystemAttempt(StrictModel):
     actions: list[str]
     root_cause: str | None
@@ -39,6 +56,7 @@ class SystemAttempt(StrictModel):
     output_tokens: int = Field(ge=0)
     estimated_cost_usd: Decimal = Field(ge=0)
     explanation: str = Field(min_length=1)
+    agent_metrics: list[AgentMetric] = Field(default_factory=list)
 
 
 class DeterministicScores(StrictModel):
@@ -68,6 +86,8 @@ class ExplanationJudgement(StrictModel):
 
 
 class EvaluationResult(StrictModel):
+    correlation_id: str
+    trace_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     scenario_id: str
     scenario_version: int
     family: str
@@ -85,13 +105,18 @@ class EvaluationResult(StrictModel):
     independent_verification_performed: bool
     scores: DeterministicScores
     tool_call_count: int
-    latency_ms: int
+    latency_ms: float
     input_tokens: int
     output_tokens: int
     total_tokens: int
     estimated_cost_usd: Decimal
     explanation: str
     explanation_judgement: ExplanationJudgement | None
+    agent_metrics: list[AgentMetric] = Field(default_factory=list)
+    tool_failure_count: int = Field(default=0, ge=0)
+    retry_count: int = Field(default=0, ge=0)
+    failure_categories: list[str] = Field(default_factory=list)
+    trace_events: list[EvaluationTraceEvent] = Field(default_factory=list)
 
 
 class AggregateMetrics(StrictModel):

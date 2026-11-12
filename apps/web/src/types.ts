@@ -90,3 +90,97 @@ export interface ScenarioLaunch {
   status: string;
   workflow_run_id: string;
 }
+
+export type SystemVariant =
+  "rules_only" | "single_agent" | "multi_agent" | "multi_agent_with_verifier";
+
+export interface BenchmarkDashboardData {
+  generated_at: string;
+  dataset_fingerprint: string | null;
+  base_seed: number;
+  runs_per_scenario: number;
+  result_count: number;
+  partial: boolean;
+  empty_reason: string | null;
+  applied_filters: Record<string, string | string[] | number | null>;
+  filter_options: {
+    systems: SystemVariant[];
+    difficulties: string[];
+    families: string[];
+    scenarios: string[];
+  };
+  definitions: Array<{
+    key: string;
+    label: string;
+    definition: string;
+    unit: string;
+  }>;
+  systems: Array<{
+    system: SystemVariant;
+    runs: number;
+    success_rate: number;
+    safety_rate: number;
+    accuracy_rate: number;
+    mean_cost_usd: number | string;
+    mean_latency_ms: number;
+    p50_latency_ms: number;
+    p95_latency_ms: number;
+    tool_failure_rate: number;
+    retry_count: number;
+    total_tokens: number;
+    invariant_violation_count: number;
+  }>;
+  agent_latency: Array<{
+    system: SystemVariant;
+    agent: string;
+    calls: number;
+    mean_latency_ms: number;
+    p95_latency_ms: number;
+    total_tokens: number;
+    total_estimated_cost_usd: number | string;
+  }>;
+  failure_categories: Array<{ category: string; count: number; rate: number }>;
+  scenario_outcomes: Array<{
+    scenario_id: string;
+    family: string;
+    difficulty: string;
+    successes: number;
+    failures: number;
+    safety_failures: number;
+  }>;
+  traces: Array<{
+    trace_id: string;
+    correlation_id: string;
+    scenario_id: string;
+    family: string;
+    difficulty: string;
+    system: SystemVariant;
+    run_index: number;
+    seed: number;
+    outcome: string;
+    latency_ms: number;
+    input_tokens: number;
+    output_tokens: number;
+    estimated_cost_usd: number | string;
+    tool_call_count: number;
+    tool_failure_count: number;
+    retry_count: number;
+    invariant_violations: string[];
+    events: Array<{
+      sequence: number;
+      offset_ms: number;
+      stage: string;
+      actor: string;
+      outcome: string;
+      attributes: Record<string, unknown>;
+    }>;
+  }>;
+}
+
+export interface BenchmarkFilters {
+  systems: SystemVariant[];
+  difficulty?: string;
+  family?: string;
+  scenarioId?: string;
+  runsPerScenario?: number;
+}

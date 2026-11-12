@@ -57,4 +57,16 @@ test("reviews, approves, and resolves the payment-captured order-missing scenari
   await expect(workspace.getByText("Before resolution")).toBeVisible();
   await expect(workspace.getByText("Current state")).toBeVisible();
   await expect(workspace.getByText("create order").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Benchmarks" }).click();
+  await expect(
+    page.getByRole("heading", { name: "System benchmark" }),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByRole("heading", { name: "Success and safety rates" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Scenario-level trace replay" }),
+  ).toBeVisible();
+  await expect(page.getByText("Resolution success")).toBeVisible();
 });

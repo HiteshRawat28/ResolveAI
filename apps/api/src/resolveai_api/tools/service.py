@@ -1,12 +1,16 @@
 import hashlib
 import json
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from time import perf_counter
 from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel
+from resolveai_common.logging import log_context
+from resolveai_common.tracing import tracer
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,6 +59,8 @@ from .schemas import (
 MAX_TOOL_ARGUMENT_BYTES = 32 * 1024
 MAX_TOOL_ARGUMENT_DEPTH = 8
 MAX_TOOL_ARGUMENT_NODES = 256
+logger = logging.getLogger(__name__)
+tool_tracer = tracer(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +70,7 @@ class ToolCallContext:
     incident_id: UUID
     agent_run_id: UUID | None = None
     resolution_plan_id: UUID | None = None
+    correlation_id: str | None = None
 
 
 class AgentToolLayer:
@@ -91,6 +98,58 @@ class AgentToolLayer:
         }
 
     async def invoke(
+        self,
+        tool_name: str,
+        raw_input: BaseModel | dict[str, Any],
+        context: ToolCallContext,
+    ) -> ToolOutput:
+        started = perf_counter()
+        with (
+            log_context(
+                correlation_id=context.correlation_id,
+                incident_id=str(context.incident_id),
+                agent_run_id=str(context.agent_run_id) if context.agent_run_id else None,
+                agent_role=context.agent_role.value,
+                tool_name=tool_name,
+            ),
+            tool_tracer.start_as_current_span(
+                f"tool.{tool_name}",
+                attributes={
+                    "resolveai.correlation_id": context.correlation_id or "",
+                    "resolveai.incident_id": str(context.incident_id),
+                    "resolveai.agent_role": context.agent_role.value,
+                    "resolveai.tool.name": tool_name,
+                    "resolveai.tenant_id": str(context.tenant.tenant_id),
+                },
+            ) as span,
+        ):
+            try:
+                output = await self._invoke(tool_name, raw_input, context)
+            except Exception:
+                logger.exception("agent_tool_call_failed")
+                raise
+            duration_ms = round((perf_counter() - started) * 1000, 3)
+            span.set_attribute("resolveai.tool.execution_id", str(output.execution_id))
+            span.set_attribute("resolveai.tool.outcome", output.outcome.value)
+            span.set_attribute("resolveai.tool.attempts", output.attempts)
+            span.set_attribute("resolveai.duration_ms", duration_ms)
+            span.set_attribute("resolveai.invariant_violation_count", len(output.violations))
+            if output.error is not None:
+                span.set_attribute("error.type", output.error.code.value)
+            logger.info(
+                "agent_tool_call_completed",
+                extra={
+                    "tool_execution_id": str(output.execution_id),
+                    "outcome": output.outcome.value,
+                    "attempts": output.attempts,
+                    "retry_count": max(output.attempts - 1, 0),
+                    "duration_ms": duration_ms,
+                    "invariant_violation_count": len(output.violations),
+                },
+            )
+            return output
+
+    async def _invoke(
         self,
         tool_name: str,
         raw_input: BaseModel | dict[str, Any],
@@ -284,6 +343,7 @@ class AgentToolLayer:
             path=path,
             body=body,
             idempotency_key=idempotency_key,
+            correlation_id=context.correlation_id,
             response_model=response_model,
             response_is_list=response_is_list,
         )

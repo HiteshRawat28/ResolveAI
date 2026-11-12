@@ -165,6 +165,10 @@ Audit events are append-only and capture who/what/when/resource/outcome plus red
 
 Model prompts/responses may be retained only in a redacted, explicitly configured diagnostic mode. The durable product record is structured decisions and evidence, never hidden reasoning.
 
+The API and simulator now initialize a shared OpenTelemetry SDK. HTTP spans extract and propagate W3C trace context; the control plane forwards both trace context and the stable incident correlation ID to simulator tool calls. Nested spans cover workflow nodes, provider calls, tools, and evaluation attempts. JSON logs automatically include current correlation, trace, and span identifiers plus bounded operational fields. OTLP-over-HTTP export is optional and configured entirely through validated environment settings, so the local stack needs no unused collector service.
+
+The benchmark projection is computed from the reproducible evaluation runner behind authenticated `GET /operations/benchmarks/dashboard`. Filters select scenario and system inputs before execution. Aggregation derives success/safety/accuracy, cost, latency percentiles, tool failures/retries, agent measurements, failure categories, scenario outcomes, and structured trace replay from real evaluation records. The dashboard preserves the evaluator's explicit contract-state versus authoritative-state distinction.
+
 ## Operations Console and API Surface
 
 Both Python services implement:
@@ -188,6 +192,7 @@ The implemented local operations API provides:
 - `POST /operations/approvals/{id}/{approve|reject|request-changes}` for authorized, audited decisions.
 - `POST /operations/knowledge/documents` for administrator-only, tenant-scoped version ingestion; and
 - `POST /operations/knowledge/search` for effective-dated hybrid retrieval with metadata filters.
+- `GET /operations/benchmarks/dashboard` for filtered, evaluation-derived metrics and structured trace replay.
 
 Synthetic bearer credentials map to a fixed tenant and actor in validated configuration. Request bodies and URLs cannot select tenant. Scenario launch requires `Idempotency-Key`; replay with the same seed returns the same incident, while a changed seed conflicts. This is deliberately a local-development authentication boundary, not a production identity-provider design.
 

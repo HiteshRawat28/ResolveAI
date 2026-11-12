@@ -28,6 +28,8 @@ services:
       SERVICE_NAME: resolveai-api
       ENVIRONMENT: local
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_TRACE_SAMPLE_RATIO: ${OTEL_TRACE_SAMPLE_RATIO:-1.0}
       DATABASE_URL: postgresql+asyncpg://resolveai_app:${POSTGRES_APP_PASSWORD:-resolveai-app-local-only}@postgres:5432/${POSTGRES_DB:-resolveai}
       CORS_ORIGINS: ${API_CORS_ORIGINS:-["http://localhost:5173"]}
       SIMULATOR_BASE_URL: http://simulator:8001
@@ -72,6 +74,8 @@ services:
       SERVICE_NAME: resolveai-simulator
       ENVIRONMENT: local
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      OTEL_TRACE_SAMPLE_RATIO: ${OTEL_TRACE_SAMPLE_RATIO:-1.0}
       DATABASE_URL: postgresql+asyncpg://resolveai_app:${POSTGRES_APP_PASSWORD:-resolveai-app-local-only}@postgres:5432/${POSTGRES_DB:-resolveai}
       INTERNAL_API_KEYS: '${SIMULATOR_INTERNAL_API_KEYS:-{"control-plane-alpha":{"tenant_id":"00000000-0000-4000-8000-000000000001","token":"alpha-internal-token-local-only"},"control-plane-beta":{"tenant_id":"00000000-0000-4000-8000-000000000002","token":"beta-internal-token-local-only"}}}'
     command: ["uvicorn", "resolveai_simulator.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]

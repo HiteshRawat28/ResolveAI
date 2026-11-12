@@ -3,6 +3,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+from opentelemetry.propagate import inject
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from .schemas import ToolError, ToolErrorCode
@@ -44,6 +45,7 @@ class SimulatorClient:
         response_model: type[BaseModel],
         body: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        correlation_id: str | None = None,
         response_is_list: bool = False,
     ) -> SimulatorResult:
         token = self.tenant_tokens.get(tenant_id)
@@ -61,6 +63,9 @@ class SimulatorClient:
         headers = {"Authorization": f"Bearer {token.get_secret_value()}"}
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
+        if correlation_id is not None:
+            headers["X-Correlation-ID"] = correlation_id
+        inject(headers)
 
         async with httpx.AsyncClient(
             base_url=self.base_url,

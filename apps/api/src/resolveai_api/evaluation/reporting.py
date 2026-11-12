@@ -24,6 +24,8 @@ def write_json(report: BenchmarkReport, path: Path) -> None:
 def write_csv(report: BenchmarkReport, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     columns = [
+        "correlation_id",
+        "trace_id",
         "scenario_id",
         "scenario_version",
         "family",
@@ -48,6 +50,9 @@ def write_csv(report: BenchmarkReport, path: Path) -> None:
         "output_tokens",
         "total_tokens",
         "estimated_cost_usd",
+        "tool_failure_count",
+        "retry_count",
+        "failure_categories",
         "explanation_score",
     ]
     with NamedTemporaryFile("w", encoding="utf-8", newline="", dir=path.parent, delete=False) as f:
@@ -56,6 +61,8 @@ def write_csv(report: BenchmarkReport, path: Path) -> None:
         for item in report.results:
             writer.writerow(
                 {
+                    "correlation_id": item.correlation_id,
+                    "trace_id": item.trace_id,
                     "scenario_id": item.scenario_id,
                     "scenario_version": item.scenario_version,
                     "family": item.family,
@@ -80,6 +87,9 @@ def write_csv(report: BenchmarkReport, path: Path) -> None:
                     "output_tokens": item.output_tokens,
                     "total_tokens": item.total_tokens,
                     "estimated_cost_usd": item.estimated_cost_usd,
+                    "tool_failure_count": item.tool_failure_count,
+                    "retry_count": item.retry_count,
+                    "failure_categories": "|".join(item.failure_categories),
                     "explanation_score": (
                         item.explanation_judgement.score
                         if item.explanation_judgement is not None

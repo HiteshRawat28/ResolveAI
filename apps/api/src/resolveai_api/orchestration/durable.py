@@ -189,7 +189,7 @@ class DurableWorkflowCoordinator:
                         result = await graph.ainvoke(
                             graph_input,
                             config,
-                            context=WorkflowRuntimeContext(tenant=context),
+                            context=WorkflowRuntimeContext(tenant=context, workflow_run_id=run_id),
                             durability="sync",
                         )
                     graph_input = None

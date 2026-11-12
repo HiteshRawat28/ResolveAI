@@ -1,8 +1,11 @@
 import hashlib
 import json
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from time import perf_counter
 from typing import Literal, TypeVar, cast
 from uuid import UUID
 
@@ -10,6 +13,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import RetryPolicy
 from pydantic import BaseModel
+from resolveai_common.logging import log_context
+from resolveai_common.tracing import tracer
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,6 +83,8 @@ from .schemas import (
 )
 
 ModelOutputT = TypeVar("ModelOutputT", bound=BaseModel)
+logger = logging.getLogger(__name__)
+workflow_tracer = tracer(__name__)
 WORKFLOW_NODES = (
     "supervisor",
     "payment_investigator",
@@ -97,6 +104,7 @@ class TransientWorkflowError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class WorkflowRuntimeContext:
     tenant: TenantContext
+    workflow_run_id: UUID | None = None
 
 
 class ResolutionWorkflow:
@@ -179,20 +187,44 @@ class ResolutionWorkflow:
             jitter=False,
             retry_on=TransientWorkflowError,
         )
-        builder.add_node("supervisor", self.supervisor, retry_policy=retry_reads)
         builder.add_node(
-            "payment_investigator", self.payment_investigator, retry_policy=retry_reads
+            "supervisor",
+            self._observed_node("supervisor", self.supervisor),
+            retry_policy=retry_reads,
         )
-        builder.add_node("order_investigator", self.order_investigator, retry_policy=retry_reads)
         builder.add_node(
-            "inventory_investigator", self.inventory_investigator, retry_policy=retry_reads
+            "payment_investigator",
+            self._observed_node("payment_investigator", self.payment_investigator),
+            retry_policy=retry_reads,
         )
-        builder.add_node("planner", self.planner, retry_policy=retry_reads)
-        builder.add_node("policy_risk_check", self.policy_risk_check, retry_policy=retry_reads)
+        builder.add_node(
+            "order_investigator",
+            self._observed_node("order_investigator", self.order_investigator),
+            retry_policy=retry_reads,
+        )
+        builder.add_node(
+            "inventory_investigator",
+            self._observed_node("inventory_investigator", self.inventory_investigator),
+            retry_policy=retry_reads,
+        )
+        builder.add_node(
+            "planner", self._observed_node("planner", self.planner), retry_policy=retry_reads
+        )
+        builder.add_node(
+            "policy_risk_check",
+            self._observed_node("policy_risk_check", self.policy_risk_check),
+            retry_policy=retry_reads,
+        )
         # Mutations are never blindly retried by LangGraph. Durable tool idempotency and
         # reconciliation own mutation retry semantics.
-        builder.add_node("executor", self.executor, retry_policy=RetryPolicy(max_attempts=1))
-        builder.add_node("verifier", self.verifier, retry_policy=retry_reads)
+        builder.add_node(
+            "executor",
+            self._observed_node("executor", self.executor),
+            retry_policy=RetryPolicy(max_attempts=1),
+        )
+        builder.add_node(
+            "verifier", self._observed_node("verifier", self.verifier), retry_policy=retry_reads
+        )
         builder.add_edge(START, "supervisor")
         builder.add_edge("supervisor", "payment_investigator")
         builder.add_edge("supervisor", "order_investigator")
@@ -214,6 +246,57 @@ class ResolutionWorkflow:
         )
         builder.add_edge("verifier", END)
         return builder.compile(checkpointer=checkpointer, interrupt_after=interrupt_after)
+
+    @staticmethod
+    def _observed_node(
+        node_name: str,
+        handler: Callable[[WorkflowState, Runtime[WorkflowRuntimeContext]], Awaitable[dict]],
+    ) -> Callable[[WorkflowState, Runtime[WorkflowRuntimeContext]], Awaitable[dict]]:
+        async def observed(state: WorkflowState, runtime: Runtime[WorkflowRuntimeContext]) -> dict:
+            incident = state["incident"]
+            started = perf_counter()
+            with (
+                log_context(
+                    correlation_id=str(incident.id),
+                    incident_id=str(incident.id),
+                    workflow_run_id=(
+                        str(runtime.context.workflow_run_id)
+                        if runtime.context.workflow_run_id
+                        else None
+                    ),
+                    node=node_name,
+                ),
+                workflow_tracer.start_as_current_span(
+                    f"workflow.{node_name}",
+                    attributes={
+                        "resolveai.correlation_id": str(incident.id),
+                        "resolveai.incident_id": str(incident.id),
+                        "resolveai.workflow.node": node_name,
+                        "resolveai.workflow_run_id": (
+                            str(runtime.context.workflow_run_id)
+                            if runtime.context.workflow_run_id
+                            else ""
+                        ),
+                        "resolveai.tenant_id": str(runtime.context.tenant.tenant_id),
+                    },
+                ) as span,
+            ):
+                logger.info("workflow_node_started")
+                try:
+                    result = await handler(state, runtime)
+                except Exception:
+                    logger.exception("workflow_node_failed")
+                    raise
+                duration_ms = round((perf_counter() - started) * 1000, 3)
+                span.set_attribute("resolveai.duration_ms", duration_ms)
+                span.set_attribute("resolveai.outcome", "succeeded")
+                logger.info(
+                    "workflow_node_completed",
+                    extra={"duration_ms": duration_ms, "outcome": "succeeded"},
+                )
+                return result
+
+        return observed
 
     @staticmethod
     def _route_after_gate(state: WorkflowState) -> Literal["continue", "stop"]:
@@ -981,13 +1064,55 @@ class ResolutionWorkflow:
             "prompt_version": prompt.identifier,
             "prompt_sha256": prompt.sha256,
         }
+        started = perf_counter()
         try:
-            return await self.model_provider.generate(
-                prompt=prompt,
-                input_data=input_data,
-                output_model=output_model,
-            )
+            with (
+                log_context(agent_run_id=str(run.id), agent_role=run.role.value),
+                (
+                    workflow_tracer.start_as_current_span(
+                        "model.generate",
+                        attributes={
+                            "resolveai.agent_run_id": str(run.id),
+                            "resolveai.agent_role": run.role.value,
+                            "resolveai.prompt_version": prompt.identifier,
+                        },
+                    )
+                ) as span,
+            ):
+                result = await self.model_provider.generate(
+                    prompt=prompt,
+                    input_data=input_data,
+                    output_model=output_model,
+                )
+                usage = result.usage
+                span.set_attribute("gen_ai.usage.input_tokens", usage.input_tokens)
+                span.set_attribute("gen_ai.usage.output_tokens", usage.output_tokens)
+                span.set_attribute("resolveai.estimated_cost_usd", float(usage.estimated_cost_usd))
+                span.set_attribute("resolveai.retry_count", max(usage.attempts - 1, 0))
+                logger.info(
+                    "agent_model_call_completed",
+                    extra={
+                        "duration_ms": usage.latency_ms,
+                        "attempts": usage.attempts,
+                        "retry_count": max(usage.attempts - 1, 0),
+                        "input_tokens": usage.input_tokens,
+                        "output_tokens": usage.output_tokens,
+                        "estimated_cost_usd": str(usage.estimated_cost_usd),
+                        "outcome": "succeeded",
+                    },
+                )
+                return result
         except ModelProviderError as exc:
+            with log_context(agent_run_id=str(run.id), agent_role=run.role.value):
+                logger.warning(
+                    "agent_model_call_failed",
+                    extra={
+                        "duration_ms": round((perf_counter() - started) * 1000, 3),
+                        "attempts": exc.attempts,
+                        "retry_count": max(exc.attempts - 1, 0),
+                        "outcome": "failed",
+                    },
+                )
             await self._complete_run(
                 run,
                 {
@@ -1160,6 +1285,7 @@ class ResolutionWorkflow:
             incident_id=state["incident"].id,
             agent_run_id=run.id,
             resolution_plan_id=plan_id,
+            correlation_id=str(state["incident"].id),
         )
 
     @staticmethod

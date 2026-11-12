@@ -1,6 +1,6 @@
 # ResolveAI Build State
 
-Last updated: 2026-11-11
+Last updated: 2026-11-12
 
 ## Completed
 
@@ -39,10 +39,14 @@ Last updated: 2026-11-11
 - Added deterministic security tests that terminate a PostgreSQL backend, inspect transaction rollback and pool recovery, model an ambiguous committed mutation without retry, reject malformed upstream contracts, enforce tenant/approval boundaries, cap read retries at five, and reject tool arguments over 32 KiB, eight nesting levels, or 256 nodes before dispatch.
 - Fixed a critical temporal-safety defect: invariant records now preserve every observed evaluation phase, and the independent verifier blocks successful resolution when any invariant was violated during execution even if the final snapshot was later repaired.
 - Added `make chaos-report`, machine-readable JSON output, the generated `docs/CHAOS_REPORT.md`, failure-containment metrics, `docs/CHAOS_TESTING.md`, and ADR-022.
+- Implemented correlation IDs across HTTP, durable workflow nodes, model calls, agent tools, and simulator requests, including W3C trace propagation and JSON log enrichment with trace/span IDs.
+- Added optional OpenTelemetry OTLP/HTTP export for both Python services, spans for HTTP/workflow/model/tool/evaluation boundaries, and structured latency, token, cost, failure, retry, invariant, and scenario-outcome fields without recording private reasoning.
+- Extended evaluation results with per-agent measurements, high-resolution latency, correlation/trace IDs, tool failures, retries, failure categories, and replayable structured events while retaining deterministic state assertions as the primary grader.
+- Added an authenticated evaluation-derived benchmark API and responsive Recharts dashboard comparing all four baselines with filters, success/safety, cost/accuracy, latency, failures, per-agent telemetry, scenario outcomes, metric definitions, and trace replay. Full, partial, loading, error, and empty states are implemented.
 
 ## Current Repository State
 
-- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, grounded hybrid retrieval, 22-definition scenario catalog, reproducible four-system evaluation runner, and 13-case chaos/security matrix are **Implemented** and **Verified**. The broader authoritative multi-scenario release remains **Planned**.
+- Status: the Phase 1 vertical slice, Phase 2 provider-neutral model boundary, durable workflow recovery, risk-based human approval, grounded hybrid retrieval, 22-definition scenario catalog, reproducible four-system evaluation runner, 13-case chaos/security matrix, production-style tracing/log correlation, and evaluation-derived benchmark dashboard are **Implemented** and **Verified**. The broader authoritative multi-scenario release remains **Planned**.
 - Database head: `9d72e4a6c1f8`, adding pgvector-backed versioned knowledge chunks and persisted agent source citations. LangGraph checkpoint tables are package-managed and initialized by `make migrate`.
 - Complete stack: PostgreSQL, API, simulator, and web reach healthy state under Docker Compose.
 - Operations authentication: synthetic local bearer principals map to fixed tenant/actor/role identities; the default console identity is the seeded Alpha approver. This is not production authentication.
@@ -55,7 +59,8 @@ Last updated: 2026-11-11
 - Git: current work is on branch `phase-2/duplicate-webhook`; completed prompt work is committed before handoff.
 - Evaluation runtime: packaged subjects are credential-free capability baselines over the `deterministic_contract_state` environment. JSON/CSV reports explicitly distinguish this from authoritative simulator state; only explanation quality may use the opt-in model judge.
 - Chaos runtime: matrix cases run as isolated pytest node sets. JSON is written under ignored `artifacts/chaos/`; the generated Markdown report is committed. A case passes only when its recovery and safety assertions both pass.
-- Task sequencing: the chaos/security request intentionally superseded the recorded duplicate-webhook next task. The chaos harness and critical safety fix are complete, and the authoritative duplicate-webhook vertical slice is restored below as the exact next task.
+- Observability runtime: both Python services create OpenTelemetry spans and JSON logs. OTLP export is opt-in; no collector is added to Compose. Workflow/tool correlation uses the incident UUID and crosses the simulator boundary. The benchmark endpoint executes and aggregates the selected real evaluation dataset rather than serving static chart data.
+- Task sequencing: the observability/dashboard request intentionally superseded the recorded duplicate-webhook next task. The telemetry and benchmark increment is complete, and the authoritative duplicate-webhook vertical slice is restored below as the exact next task.
 
 ## Current Commands
 
@@ -336,6 +341,29 @@ make e2e
 
 The chaos run found and fixed one critical issue: a repaired final state could previously pass verification after an execution-time invariant violation. Persisted violations now retain `observed_phases`; the verifier requires zero historical `continuous` violations as a fifth check. Focused tests also passed for PostgreSQL backend termination/rollback, tenant-scoped historical violation lookup, excessive tool arguments, bounded retry storms, malformed responses, stale reads, conflicting findings, and timeout after a simulated committed mutation.
 
+Observability and benchmark verification executed on 2026-11-12:
+
+```bash
+make verify
+# Ruff and ESLint passed; Ruff format checked 153 files and Prettier passed.
+# Pytest: 72 passed, 1 skipped in 13.09s. The skipped test was the opt-in live
+# OpenAI compatibility test. Vitest: 6 passed in 3 files.
+# TypeScript and the Vite production build passed (407 modules transformed).
+# The Recharts dashboard is lazy-loaded into a separate production chunk.
+
+make eval-smoke
+# 12 real evaluation attempts completed across 3 scenarios and 4 systems.
+# JSON/CSV include correlation/trace IDs, agent measurements, failures, retries,
+# failure categories, and structured trace events.
+
+make e2e
+# Playwright Chromium: 1 passed in 3.7s. The browser completed the real approval
+# and resolution flow, then opened the benchmark dashboard and observed the
+# evaluation-derived success/safety, trace-replay, and metric-definition panels.
+```
+
+Focused backend observability tests additionally passed for response/cross-service correlation IDs, active trace/span IDs in structured JSON, authenticated benchmark filtering, evaluation-derived aggregation, and explicit empty/partial projections. Focused Vitest coverage passed for full, partial, and empty/reset states. `make smoke` confirmed API/simulator database readiness and web health; a live authenticated filtered dashboard request returned one verifier result, one trace, and the expected partial projection. No live model call or OTLP export was required.
+
 ## Known Issues and Open Risks
 
 - Synthetic local bearer credentials are not a production identity, session, rotation, or authorization design.
@@ -354,6 +382,9 @@ The chaos run found and fixed one critical issue: a repaired final state could p
 - The pinned Playwright image is large and requires external registry access on its first build.
 - Idempotency and audit retention periods remain undecided.
 - The chaos matrix is deterministic and boundary-focused; it does not replace sustained load, real network partition, disk exhaustion, PostgreSQL failover, or multi-region disaster-recovery testing.
+- The benchmark endpoint executes the selected deterministic catalog on demand in the API process. The current dataset is small; persisted rollups/background evaluation jobs are deferred until measured latency or concurrency requires them.
+- OTLP export is implemented but no collector/backend is bundled or verified in the local stack. Normal tests verify SDK spans and propagation with an in-memory exporter.
+- Dashboard trace replay presents structured evaluation events. It is not a general-purpose query UI for an external distributed-tracing backend.
 
 ## Exact Next Task
 

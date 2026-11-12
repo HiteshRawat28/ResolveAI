@@ -51,6 +51,28 @@ def payment_payload(status: str = "captured") -> dict:
 
 
 @pytest.mark.asyncio
+async def test_simulator_request_propagates_workflow_correlation_id() -> None:
+    observed_correlation_id = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal observed_correlation_id
+        observed_correlation_id = request.headers.get("x-correlation-id")
+        return httpx.Response(200, json=payment_payload())
+
+    correlation_id = "4f1e9b31-b6ec-46d6-b23a-7c2ec4b4aa82"
+    result = await client(handler).request(
+        tenant_id=TENANT_ID,
+        method="GET",
+        path=f"/internal/payments/{uuid4()}",
+        response_model=PaymentRecord,
+        correlation_id=correlation_id,
+    )
+
+    assert result.error is None
+    assert observed_correlation_id == correlation_id
+
+
+@pytest.mark.asyncio
 async def test_tool_failure_recovers_with_bounded_read_retry() -> None:
     attempts = 0
 

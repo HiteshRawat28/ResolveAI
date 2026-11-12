@@ -479,6 +479,29 @@ Bound agent tool inputs before validation or dispatch and cap simulator read ret
 - Chaos report success means all documented recovery and safety assertions ran and passed; it does not mean every possible production failure has been tested.
 - The current input limits are platform defaults and may later become measured configuration, but agents cannot increase them per call.
 
+## ADR-023: Standardize on OpenTelemetry and Evaluation-Derived Benchmark Projections
+
+- **Status:** Accepted
+- **Date:** 2026-11-12
+
+### Context
+
+Workflow incidents cross HTTP, durable graph nodes, model providers, tenant-bound tools, and simulator calls. Request-only logging could not reconstruct that path, and dashboard charts built from static constants would drift from the reproducible evaluation runner. Local development must remain dependency-light and credential-free.
+
+### Decision
+
+Use a shared OpenTelemetry SDK in the API and simulator with optional OTLP-over-HTTP export. Preserve or generate UUID correlation IDs at ingress, use the incident UUID as the durable workflow correlation ID, and forward it with W3C trace context on simulator calls. Wrap HTTP, workflow-node, provider, tool, and evaluation boundaries in spans. Bind the same structured identifiers and outcome/latency/retry/token/cost/invariant fields into JSON logs. Do not export prompts, hidden reasoning, secrets, or unnecessary business payloads.
+
+Build the benchmark API by executing the existing seeded evaluation runner for the selected filters and aggregating its typed results. Return explicit metric definitions, empty/partial status, per-agent measures, scenario outcomes, and structured trace events. Keep the contract-state label and authoritative-state limitations visible. Require authentication even though the current benchmark catalog contains no tenant business records.
+
+### Consequences
+
+- Operators can join request, workflow, agent, tool, simulator, and evaluation telemetry by correlation and trace IDs.
+- No collector, metrics database, Redis service, or separate analytics store is required for local development; an OTLP endpoint can be added by deployment configuration.
+- Dashboard values cannot silently diverge from evaluator output, but an unfiltered request executes the current small deterministic catalog and is not yet a precomputed analytics pipeline.
+- Scripted baseline costs remain honestly zero when price rates are zero.
+- Structured trace replay remains safe to display because it contains declared stages and outcomes, not model chain-of-thought.
+
 ## Open Decisions
 
 These are intentionally unresolved and must be decided when their exact task is active:

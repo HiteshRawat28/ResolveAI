@@ -127,6 +127,8 @@ Hypothesis property tests exercise arbitrary capture/refund counts, active-order
 - Capture enough diagnostic output to reproduce a failure without logging secrets or hidden reasoning.
 - Clean up by explicit tenant/scenario boundaries; tests must not depend on execution order.
 
+The observability contract is tested at three layers. Unit/component tests assert response correlation headers, API-to-simulator correlation propagation, active OpenTelemetry trace/span identifiers in JSON logs, typed evaluation trace records, and aggregation from actual runner results. API tests require authentication and exercise system/scenario filters. Frontend tests cover full, partial, and empty benchmark projections plus metric definitions and structured replay. The real-stack browser test opens the dashboard after authoritative scenario resolution and verifies its evaluation-driven panels. Telemetry tests assert identifiers and observable fields, never hidden reasoning or raw prompts.
+
 ## Quality Gates
 
 Before an implementation change is considered complete:

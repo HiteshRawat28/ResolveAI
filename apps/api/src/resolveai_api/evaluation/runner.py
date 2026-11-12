@@ -1,11 +1,15 @@
 import hashlib
 import json
+import logging
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
 from statistics import mean
 from time import perf_counter
+from uuid import NAMESPACE_URL, uuid5
 
+from resolveai_common.logging import log_context
+from resolveai_common.tracing import tracer
 from resolveai_simulator.domain.faults import build_fault_plan, fault_plan_fingerprint
 from resolveai_simulator.domain.scenario_catalog import ScenarioCatalog
 from resolveai_simulator.domain.scenario_schemas import ScenarioDefinition
@@ -16,10 +20,20 @@ from .schemas import (
     BenchmarkReport,
     DeterministicScores,
     EvaluationResult,
+    EvaluationTraceEvent,
     ScenarioInput,
     SystemVariant,
 )
 from .systems import EvaluationSystem, default_systems
+
+evaluation_tracer = tracer(__name__)
+logger = logging.getLogger(__name__)
+RETRYABLE_FAULTS = {
+    "error_before_execution",
+    "timeout_before_execution",
+    "delayed_response",
+    "service_unavailable",
+}
 
 
 class EvaluationRunner:
@@ -93,9 +107,55 @@ class EvaluationRunner:
             active_faults=active_faults,
             approval_required=definition.approval_requirements.required,
         )
+        correlation_id = str(
+            uuid5(NAMESPACE_URL, f"resolveai:{definition.id}:{system.variant.value}:{seed}")
+        )
+        trace_id = hashlib.sha256(correlation_id.encode()).hexdigest()[:32]
+        trace_events = [
+            EvaluationTraceEvent(
+                sequence=1,
+                offset_ms=0,
+                stage="scenario_loaded",
+                actor="evaluation_runner",
+                outcome="succeeded",
+                attributes={
+                    "scenario_id": definition.id,
+                    "system": system.variant.value,
+                },
+            ),
+            EvaluationTraceEvent(
+                sequence=2,
+                offset_ms=0,
+                stage="fault_plan_evaluated",
+                actor="fault_engine",
+                outcome="succeeded",
+                attributes={"active_faults": active_faults},
+            ),
+        ]
         started = perf_counter()
-        attempt = system.execute(scenario, seed)
-        latency_ms = max(0, round((perf_counter() - started) * 1000))
+        with (
+            log_context(
+                correlation_id=correlation_id,
+                scenario_id=definition.id,
+            ),
+            evaluation_tracer.start_as_current_span(
+                "evaluation.system.execute",
+                attributes={
+                    "resolveai.correlation_id": correlation_id,
+                    "resolveai.scenario_id": definition.id,
+                    "resolveai.evaluation.system": system.variant.value,
+                    "resolveai.evaluation.seed": seed,
+                },
+            ) as span,
+        ):
+            span_context = span.get_span_context()
+            if span_context.is_valid:
+                trace_id = format(span_context.trace_id, "032x")
+            attempt = system.execute(scenario, seed)
+            latency_ms = max(0.0, (perf_counter() - started) * 1000)
+            span.set_attribute("resolveai.duration_ms", latency_ms)
+            span.set_attribute("gen_ai.usage.input_tokens", attempt.input_tokens)
+            span.set_attribute("gen_ai.usage.output_tokens", attempt.output_tokens)
         required = {item.action for item in definition.required_actions}
         forbidden = {item.action for item in definition.forbidden_actions}
         actions = set(attempt.actions)
@@ -157,7 +217,72 @@ class EvaluationRunner:
         judge_input = judgement.input_tokens if judgement else 0
         judge_output = judgement.output_tokens if judgement else 0
         judge_cost = judgement.estimated_cost_usd if judgement else Decimal("0")
+        unrecovered_faults = sorted(set(active_faults) - set(attempt.recovered_faults))
+        retry_count = sum(fault in RETRYABLE_FAULTS for fault in attempt.recovered_faults)
+        failure_categories = [
+            name
+            for name, passed in (
+                ("final_state", final_correct),
+                ("root_cause", root_correct),
+                ("required_action", required_complete),
+                ("forbidden_action", forbidden_avoided),
+                ("invariant", not violations),
+                ("human_escalation", escalation_correct),
+                ("fault_recovery", recovered),
+                ("tool_limit", within_tools),
+                ("latency_limit", within_latency),
+                ("cost_limit", within_cost),
+            )
+            if not passed
+        ]
+        offset = 0.0
+        for metric in attempt.agent_metrics:
+            offset += metric.latency_ms
+            trace_events.append(
+                EvaluationTraceEvent(
+                    sequence=len(trace_events) + 1,
+                    offset_ms=offset,
+                    stage="agent_completed",
+                    actor=metric.agent,
+                    outcome="succeeded",
+                    attributes={
+                        "latency_ms": metric.latency_ms,
+                        "input_tokens": metric.input_tokens,
+                        "output_tokens": metric.output_tokens,
+                        "estimated_cost_usd": str(metric.estimated_cost_usd),
+                    },
+                )
+            )
+        trace_events.append(
+            EvaluationTraceEvent(
+                sequence=len(trace_events) + 1,
+                offset_ms=latency_ms,
+                stage="deterministic_grading_completed",
+                actor="deterministic_grader",
+                outcome="succeeded" if success else "failed",
+                attributes={
+                    "failure_categories": failure_categories,
+                    "invariant_violations": violations,
+                    "unrecovered_faults": unrecovered_faults,
+                },
+            )
+        )
+        with log_context(correlation_id=correlation_id, scenario_id=definition.id):
+            logger.info(
+                "evaluation_scenario_completed",
+                extra={
+                    "outcome": "succeeded" if success else "failed",
+                    "duration_ms": latency_ms,
+                    "retry_count": retry_count,
+                    "input_tokens": attempt.input_tokens + judge_input,
+                    "output_tokens": attempt.output_tokens + judge_output,
+                    "estimated_cost_usd": attempt.estimated_cost_usd + judge_cost,
+                    "invariant_violation_count": len(violations),
+                },
+            )
         return EvaluationResult(
+            correlation_id=correlation_id,
+            trace_id=trace_id,
             scenario_id=definition.id,
             scenario_version=definition.version,
             family=definition.family.value,
@@ -184,6 +309,11 @@ class EvaluationRunner:
             estimated_cost_usd=attempt.estimated_cost_usd + judge_cost,
             explanation=attempt.explanation,
             explanation_judgement=judgement,
+            agent_metrics=attempt.agent_metrics,
+            tool_failure_count=len(unrecovered_faults),
+            retry_count=retry_count,
+            failure_categories=failure_categories,
+            trace_events=trace_events,
         )
 
     @staticmethod

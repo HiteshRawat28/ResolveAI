@@ -4,6 +4,8 @@ import type {
   ScenarioLaunch,
   WorkflowRecovery,
   Approval,
+  BenchmarkDashboardData,
+  BenchmarkFilters,
 } from "./types";
 
 const token =
@@ -37,6 +39,24 @@ export async function listIncidents(signal?: AbortSignal) {
 export async function listApprovals(signal?: AbortSignal) {
   return decode<Approval[]>(
     await fetch("/api/operations/approvals", { headers: headers(), signal }),
+  );
+}
+
+export async function getBenchmarkDashboard(
+  filters: BenchmarkFilters,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams();
+  filters.systems.forEach((system) => query.append("systems", system));
+  if (filters.difficulty) query.set("difficulty", filters.difficulty);
+  if (filters.family) query.set("family", filters.family);
+  if (filters.scenarioId) query.set("scenario_id", filters.scenarioId);
+  query.set("runs_per_scenario", String(filters.runsPerScenario ?? 1));
+  return decode<BenchmarkDashboardData>(
+    await fetch(`/api/operations/benchmarks/dashboard?${query}`, {
+      headers: headers(),
+      signal,
+    }),
   );
 }
 

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import {
   controlWorkflow,
@@ -11,6 +18,12 @@ import {
 } from "./api";
 import type { Approval, IncidentDetail, IncidentSummary } from "./types";
 import { WorkflowGraph } from "./WorkflowGraph";
+
+const BenchmarkDashboard = lazy(() =>
+  import("./BenchmarkDashboard").then((module) => ({
+    default: module.BenchmarkDashboard,
+  })),
+);
 
 const terminalStatuses = new Set(["resolved", "failed", "needs_review"]);
 
@@ -537,6 +550,7 @@ function IncidentWorkspace({
 }
 
 export function App() {
+  const [view, setView] = useState<"incidents" | "benchmarks">("incidents");
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<IncidentDetail | null>(null);
@@ -647,7 +661,7 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell app-shell--${view}`}>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand__mark" aria-hidden="true">
@@ -659,9 +673,20 @@ export function App() {
           </div>
         </div>
         <nav aria-label="Primary navigation">
-          <a className="active" href="#incidents">
+          <button
+            className={view === "incidents" ? "active" : ""}
+            type="button"
+            onClick={() => setView("incidents")}
+          >
             <span>⌁</span> Incidents
-          </a>
+          </button>
+          <button
+            className={view === "benchmarks" ? "active" : ""}
+            type="button"
+            onClick={() => setView("benchmarks")}
+          >
+            <span>▦</span> Benchmarks
+          </button>
           <a href="#workflow">
             <span>◇</span> Workflows
           </a>
@@ -679,90 +704,93 @@ export function App() {
           <small>Local demo · Alpha Shop</small>
         </div>
       </aside>
-      <section className="incident-rail" id="incidents">
-        <header>
-          <div>
-            <p className="eyebrow">Operations queue</p>
-            <h2>Incidents</h2>
-          </div>
-          <span>{incidents.length}</span>
-        </header>
-        <div className="launcher">
-          <label htmlFor="scenario-seed">Scenario seed</label>
-          <div>
-            <input
-              id="scenario-seed"
-              type="number"
-              value={seed}
-              onChange={(event) => setSeed(Number(event.target.value))}
-            />
-            <button
-              type="button"
-              disabled={launching}
-              onClick={() => void handleLaunch()}
-            >
-              {launching ? "Launching…" : "Launch scenario"}
-            </button>
-          </div>
-          <small>Payment captured · order missing</small>
-        </div>
-        <section
-          className="approval-inbox"
-          id="approvals"
-          aria-label="Approval inbox"
-        >
+      {view === "incidents" ? (
+        <section className="incident-rail" id="incidents">
           <header>
             <div>
-              <p className="eyebrow">Human review</p>
-              <h3>Approval inbox</h3>
+              <p className="eyebrow">Operations queue</p>
+              <h2>Incidents</h2>
             </div>
-            <span>
-              {approvals.filter((item) => item.status === "pending").length}
-            </span>
+            <span>{incidents.length}</span>
           </header>
-          {approvals.length ? (
-            <ul>
-              {approvals.map((approval) => (
-                <li key={approval.id}>
-                  <button
-                    type="button"
-                    onClick={() => selectIncident(approval.incident_id)}
-                  >
-                    <strong>{approval.incident_title}</strong>
-                    <small>
-                      {approval.risk_reasons
-                        .map((item) => String(item.code))
-                        .join(" · ")}
-                    </small>
-                    <span className={`pill pill--${approval.status}`}>
-                      {approval.status.replaceAll("_", " ")}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+          <div className="launcher">
+            <label htmlFor="scenario-seed">Scenario seed</label>
+            <div>
+              <input
+                id="scenario-seed"
+                type="number"
+                value={seed}
+                onChange={(event) => setSeed(Number(event.target.value))}
+              />
+              <button
+                type="button"
+                disabled={launching}
+                onClick={() => void handleLaunch()}
+              >
+                {launching ? "Launching…" : "Launch scenario"}
+              </button>
+            </div>
+            <small>Payment captured · order missing</small>
+          </div>
+          <section
+            className="approval-inbox"
+            id="approvals"
+            aria-label="Approval inbox"
+          >
+            <header>
+              <div>
+                <p className="eyebrow">Human review</p>
+                <h3>Approval inbox</h3>
+              </div>
+              <span>
+                {approvals.filter((item) => item.status === "pending").length}
+              </span>
+            </header>
+            {approvals.length ? (
+              <ul>
+                {approvals.map((approval) => (
+                  <li key={approval.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectIncident(approval.incident_id)}
+                    >
+                      <strong>{approval.incident_title}</strong>
+                      <small>
+                        {approval.risk_reasons
+                          .map((item) => String(item.code))
+                          .join(" · ")}
+                      </small>
+                      <span className={`pill pill--${approval.status}`}>
+                        {approval.status.replaceAll("_", " ")}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No plans awaiting review.</p>
+            )}
+          </section>
+          {loading ? (
+            <DetailSkeleton />
           ) : (
-            <p>No plans awaiting review.</p>
+            <IncidentList
+              incidents={incidents}
+              selected={selectedId}
+              onSelect={selectIncident}
+            />
           )}
         </section>
-        {loading ? (
-          <DetailSkeleton />
-        ) : (
-          <IncidentList
-            incidents={incidents}
-            selected={selectedId}
-            onSelect={selectIncident}
-          />
-        )}
-      </section>
+      ) : null}
       <main className="main-content">
         <div className="topbar">
           <span>
-            <i /> Live tenant feed
+            <i />{" "}
+            {view === "incidents" ? "Live tenant feed" : "Evaluation telemetry"}
           </span>
           <div className="operator">AO</div>
         </div>
-        {error ? (
+        {error && view === "incidents" ? (
           <div className="error-banner" role="alert">
             <div>
               <strong>Console connection issue</strong>
@@ -773,27 +801,33 @@ export function App() {
             </button>
           </div>
         ) : null}
-        <div aria-live="polite">
-          {selectedId && !detail ? <DetailSkeleton /> : null}
-          {detail ? (
-            <IncidentWorkspace
-              detail={detail}
-              onControl={handleWorkflowControl}
-              onApproval={handleApproval}
-            />
-          ) : null}
-          {!detail && !selectedId ? (
-            <div className="welcome-state">
-              <span aria-hidden="true">⌁</span>
-              <h1>Resolution workspace</h1>
-              <p>
-                Select an incident or launch a scenario to observe deterministic
-                recovery.
-              </p>
-            </div>
-          ) : null}
-        </div>
-        {selectedIncident ? (
+        {view === "benchmarks" ? (
+          <Suspense fallback={<DetailSkeleton />}>
+            <BenchmarkDashboard />
+          </Suspense>
+        ) : (
+          <div aria-live="polite">
+            {selectedId && !detail ? <DetailSkeleton /> : null}
+            {detail ? (
+              <IncidentWorkspace
+                detail={detail}
+                onControl={handleWorkflowControl}
+                onApproval={handleApproval}
+              />
+            ) : null}
+            {!detail && !selectedId ? (
+              <div className="welcome-state">
+                <span aria-hidden="true">⌁</span>
+                <h1>Resolution workspace</h1>
+                <p>
+                  Select an incident or launch a scenario to observe
+                  deterministic recovery.
+                </p>
+              </div>
+            ) : null}
+          </div>
+        )}
+        {selectedIncident && view === "incidents" ? (
           <span className="sr-only">Selected {selectedIncident.title}</span>
         ) : null}
       </main>

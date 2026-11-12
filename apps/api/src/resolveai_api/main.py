@@ -7,12 +7,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from resolveai_common.health import create_health_router
 from resolveai_common.logging import RequestLoggingMiddleware, configure_logging
+from resolveai_common.tracing import configure_tracing
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from .approvals.service import ApprovalService
 from .config import ApiSettings
 from .db.session import TenantDatabase
 from .llm.factory import build_model_provider
+from .observability.service import BenchmarkDashboardService
 from .operations.api import router as operations_router
 from .operations.service import OperationsService
 from .orchestration.durable import DurableWorkflowCoordinator
@@ -30,6 +32,12 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         resolved_settings.service_name,
         resolved_settings.environment,
         resolved_settings.log_level,
+    )
+    configure_tracing(
+        resolved_settings.service_name,
+        resolved_settings.environment,
+        endpoint=resolved_settings.otel_exporter_otlp_traces_endpoint,
+        sample_ratio=resolved_settings.otel_trace_sample_ratio,
     )
     engine = create_async_engine(resolved_settings.database_url, pool_pre_ping=True)
     database = TenantDatabase(engine)
@@ -112,6 +120,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     )
     application.state.approvals = ApprovalService(database, workflow_coordinator)
     application.state.knowledge = KnowledgeApplication(database)
+    application.state.benchmarks = BenchmarkDashboardService()
     application.state.workflow_tasks = workflow_tasks
     application.add_middleware(RequestLoggingMiddleware)
     application.add_middleware(
@@ -119,7 +128,13 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         allow_origins=resolved_settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST"],
-        allow_headers=["authorization", "content-type", "idempotency-key", "x-request-id"],
+        allow_headers=[
+            "authorization",
+            "content-type",
+            "idempotency-key",
+            "x-correlation-id",
+            "x-request-id",
+        ],
     )
     application.include_router(create_health_router(resolved_settings.service_name, engine))
     application.include_router(operations_router)

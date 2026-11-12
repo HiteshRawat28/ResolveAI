@@ -2,9 +2,11 @@ import asyncio
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
+from resolveai_api.evaluation.schemas import SystemVariant
+from resolveai_api.observability.schemas import BenchmarkDashboard
 from resolveai_api.retrieval.schemas import (
     DocumentIngest,
     IngestedDocument,
@@ -25,6 +27,28 @@ from .schemas import (
 )
 
 router = APIRouter(prefix="/operations", tags=["operations-console"])
+
+
+@router.get("/benchmarks/dashboard", response_model=BenchmarkDashboard)
+async def benchmark_dashboard(
+    request: Request,
+    context: DemoContext,
+    systems: Annotated[list[SystemVariant] | None, Query()] = None,
+    difficulty: Annotated[str | None, Query(pattern=r"^(easy|medium|hard)$")] = None,
+    family: Annotated[str | None, Query(max_length=100)] = None,
+    scenario_id: Annotated[str | None, Query(max_length=150)] = None,
+    runs_per_scenario: Annotated[int, Query(ge=1, le=5)] = 1,
+    base_seed: Annotated[int, Query(ge=0, le=2**63 - 1)] = 20261111,
+) -> BenchmarkDashboard:
+    del context  # Authentication is required; the benchmark contains no tenant business data.
+    return await request.app.state.benchmarks.dashboard(
+        systems=systems,
+        difficulty=difficulty,
+        family=family,
+        scenario_id=scenario_id,
+        runs_per_scenario=runs_per_scenario,
+        base_seed=base_seed,
+    )
 
 
 @router.post(

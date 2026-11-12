@@ -73,3 +73,29 @@ async def test_operations_api_derives_tenant_from_bearer_token() -> None:
     assert alpha.json()[0]["id"] == str(ALPHA_TENANT)
     assert beta.json()[0]["id"] == str(BETA_TENANT)
     assert alpha.json()[0]["id"] != beta.json()[0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_benchmark_dashboard_requires_auth_and_supports_filters() -> None:
+    async with AsyncClient(
+        transport=ASGITransport(app=operations_app()), base_url="http://test"
+    ) as client:
+        unauthorized = await client.get("/operations/benchmarks/dashboard")
+        response = await client.get(
+            "/operations/benchmarks/dashboard",
+            params={
+                "systems": "multi_agent_with_verifier",
+                "scenario_id": "duplicate_webhook_easy",
+                "runs_per_scenario": 1,
+                "base_seed": 7319,
+            },
+            headers={"Authorization": "Bearer alpha-token"},
+        )
+
+    assert unauthorized.status_code == 401
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["result_count"] == 1
+    assert payload["partial"] is True
+    assert payload["systems"][0]["system"] == "multi_agent_with_verifier"
+    assert payload["traces"][0]["scenario_id"] == "duplicate_webhook_easy"

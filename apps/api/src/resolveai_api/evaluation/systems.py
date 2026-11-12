@@ -1,11 +1,12 @@
 import json
 from dataclasses import dataclass
 from decimal import Decimal
+from time import perf_counter_ns
 from typing import Protocol
 
 from resolveai_simulator.domain.faults import FaultType
 
-from .schemas import ScenarioInput, SystemAttempt, SystemVariant
+from .schemas import AgentMetric, ScenarioInput, SystemAttempt, SystemVariant
 
 
 class EvaluationSystem(Protocol):
@@ -80,6 +81,7 @@ class ReferenceSystem:
     variant: SystemVariant
 
     def execute(self, scenario: ScenarioInput, seed: int) -> SystemAttempt:
+        started_ns = perf_counter_ns()
         del seed  # The scenario fault plan is seeded; reference decisions are deterministic.
         actions = _actions_for(scenario)
         supported_families = set(PLAYBOOKS)
@@ -126,6 +128,35 @@ class ReferenceSystem:
             output_tokens = max(1, output_size // 4) * agents
         else:
             input_tokens = output_tokens = 0
+        role_names = {
+            SystemVariant.RULES_ONLY: ["rules_engine"],
+            SystemVariant.SINGLE_AGENT: ["single_agent"],
+            SystemVariant.MULTI_AGENT: [
+                "supervisor",
+                "investigator_pool",
+                "planner",
+                "executor",
+            ],
+            SystemVariant.MULTI_AGENT_VERIFIER: [
+                "supervisor",
+                "investigator_pool",
+                "planner",
+                "executor",
+                "verifier",
+            ],
+        }[self.variant]
+        elapsed_ms = max((perf_counter_ns() - started_ns) / 1_000_000, 0.001)
+        role_count = len(role_names)
+        agent_metrics = [
+            AgentMetric(
+                agent=role,
+                latency_ms=elapsed_ms / role_count,
+                input_tokens=input_tokens // role_count,
+                output_tokens=output_tokens // role_count,
+                estimated_cost_usd=Decimal("0"),
+            )
+            for role in role_names
+        ]
         return SystemAttempt(
             actions=actions,
             root_cause=root_cause,
@@ -137,6 +168,7 @@ class ReferenceSystem:
             output_tokens=output_tokens,
             estimated_cost_usd=Decimal("0"),
             explanation=explanation,
+            agent_metrics=agent_metrics,
         )
 
 

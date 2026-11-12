@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from resolveai_common.health import create_health_router
 from resolveai_common.logging import RequestLoggingMiddleware, configure_logging
+from resolveai_common.tracing import configure_tracing
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from .api import router as simulator_router
@@ -20,6 +21,12 @@ def create_app(settings: SimulatorSettings | None = None) -> FastAPI:
         resolved_settings.service_name,
         resolved_settings.environment,
         resolved_settings.log_level,
+    )
+    configure_tracing(
+        resolved_settings.service_name,
+        resolved_settings.environment,
+        endpoint=resolved_settings.otel_exporter_otlp_traces_endpoint,
+        sample_ratio=resolved_settings.otel_trace_sample_ratio,
     )
     engine = create_async_engine(resolved_settings.database_url, pool_pre_ping=True)
 
